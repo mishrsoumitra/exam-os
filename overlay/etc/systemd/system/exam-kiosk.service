@@ -4,13 +4,8 @@ Description=Full-screen exam browser
 DefaultDependencies=no
 Conflicts=shutdown.target
 Before=shutdown.target
-<<<<<<< HEAD
-After=exam-config.service exam-student.service systemd-logind.service dbus.service
-After=systemd-tmpfiles-setup.service systemd-sysctl.service
-=======
 After=exam-config.service systemd-logind.service dbus.service
-After=systemd-tmpfiles-setup.service systemd-sysctl.service apparmor.service
->>>>>>> student-details
+After=systemd-tmpfiles-setup.service systemd-sysctl.service
 Wants=dbus.socket systemd-logind.service
 Requires=exam-config.service
 Wants=exam-dns.service exam-student.service

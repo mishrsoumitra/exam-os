@@ -318,5 +318,22 @@ class Shipped(unittest.TestCase):
             self.assertNotIn(name, packages)
 
 
+class NoConflictMarkers(unittest.TestCase):
+    """systemd only warns about lines it does not know, so a half-finished merge
+    in a unit file would still start and pass the other tests."""
+
+    def test_no_file_has_conflict_markers(self):
+        found = []
+        for path in ROOT.rglob("*"):
+            if ".git" in path.parts or path.is_symlink() or not path.is_file():
+                continue
+            if path.suffix in (".iso", ".bin", ".pyc"):
+                continue
+            for number, line in enumerate(path.read_bytes().splitlines(), 1):
+                if line.startswith((b"<" * 7 + b" ", b">" * 7 + b" ")):
+                    found.append(f"{path.relative_to(ROOT)}:{number}")
+        self.assertEqual(found, [])
+
+
 if __name__ == "__main__":
     unittest.main()
