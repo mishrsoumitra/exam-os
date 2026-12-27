@@ -52,7 +52,7 @@ jobs:
           ls -l /dev/kvm
       - name: Reuse the system image if nothing in it changed
         id: cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             build/squashfs.img
@@ -60,7 +60,18 @@ jobs:
           key: system-${{ hashFiles('build.sh', 'customize.sh', 'packages.txt', 'overlay/**', 'apps/**') }}
       - name: Build the system image
         if: steps.cache.outputs.cache-hit != 'true'
-        run: sudo --preserve-env=BUILD_DIR OUT_DIR="$RUNNER_TEMP/shipped" EXAM_CONF="$PWD/exam.example.conf" ./build.sh
+        run: |
+          sudo --preserve-env=BUILD_DIR OUT_DIR="$RUNNER_TEMP/shipped" EXAM_CONF="$PWD/exam.example.conf" ./build.sh
+          sudo chown -R "$USER" build
+      # Saved here, so that a failing test does not force a rebuild next time.
+      - name: Keep the system image for the next run
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            build/squashfs.img
+            build/bootfiles
+          key: ${{ steps.cache.outputs.cache-primary-key }}
       - name: Pack the shipped and test ISOs
         run: |
           sudo --preserve-env=BUILD_DIR OUT_DIR="$RUNNER_TEMP/shipped" EXAM_CONF="$PWD/exam.example.conf" ./build.sh iso

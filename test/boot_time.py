@@ -58,6 +58,11 @@ if "GITHUB_STEP_SUMMARY" in os.environ:
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as handle:
         handle.write(f"### Boot time (virtual machine)\n\n{report}\n\nA real laptop and stick will differ.\n")
 
+if "GITHUB_ACTIONS" in os.environ:
+    print("::group::Journal of the first start")
+    print((args.work / "start-1/journal.txt").read_text(encoding="utf-8", errors="replace"))
+    print("::endgroup::")
+
 slowest = max(row[3] for row in rows)
 if not have_kvm():
     sys.exit("FAILED: measured on an emulated processor, which says nothing about a PC")
