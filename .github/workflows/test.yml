@@ -81,6 +81,18 @@ jobs:
           df -h .
       - name: "Critical: boots fast (5 second limit)"
         run: python3 test/boot_time.py "$RUNNER_TEMP/test/exam-os.iso" results/boot-time
+      - name: TEMPORARY, compare the start with and without the hardware check
+        if: success() || failure()
+        run: |
+          git fetch --depth 1 origin student-details
+          git worktree add /tmp/before FETCH_HEAD
+          cd /tmp/before
+          sudo BUILD_DIR=/tmp/before-build OUT_DIR=/tmp/before-out EXAM_CONF="$PWD/test/exam.conf" ./build.sh > /tmp/before.log 2>&1 || tail /tmp/before.log
+          for n in 1 2 3 4; do
+            echo "BEFORE $n"; python3 test/boot_time.py /tmp/before-out/exam-os.iso /tmp/cmp/before$n --starts 2 | grep '|' || true
+            echo "AFTER $n"; python3 "$GITHUB_WORKSPACE/test/boot_time.py" "$RUNNER_TEMP/test/exam-os.iso" /tmp/cmp/after$n --starts 2 | grep '|' || true
+            rm -f /tmp/cmp/*/*/internal.img
+          done
       - name: Lockdown with Secure Boot
         if: success() || failure()
         run: python3 test/lockdown_test.py "$RUNNER_TEMP/test/exam-os.iso" results/secure-boot
