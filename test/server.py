@@ -25,7 +25,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         self.log(urllib.parse.unquote(self.path))
-        name = {"/": "index.html", "/guest-checks.sh": "guest-checks.sh"}.get(self.path)
+        name = {"/": "index.html", "/guest-checks.sh": "guest-checks.sh"}.get(self.path.partition("?")[0])
         body = (here / name).read_bytes() if name else b"ok"
         body = body.replace(b"@OWN_ADDRESS@", OWN_ADDRESS.encode())
         self.send_response(200)

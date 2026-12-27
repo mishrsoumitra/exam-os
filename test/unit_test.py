@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Fast tests that need no image. Run: python3 -m unittest discover -v -s test -p unit_test.py"""
 import csv
+import hashlib
 import importlib.machinery
 import importlib.util
+import io
+import json
 import os
 import pathlib
 import re
@@ -19,6 +22,14 @@ KIOSK = ROOT / "overlay/usr/lib/exam-kiosk"
 BOOT_LIMIT = 5.0
 
 
+def load_script(name):
+    with mock.patch.object(sys, "dont_write_bytecode", True):
+        loader = importlib.machinery.SourceFileLoader(name.replace("-", "_"), str(KIOSK / name))
+        module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(module)
+    return module
+
+
 def load_kiosk():
     """Imports the browser without GTK, which build machines do not have."""
     gi = types.ModuleType("gi")
@@ -27,15 +38,12 @@ def load_kiosk():
     for name in ("Gdk", "Gio", "GLib", "Gtk", "WebKit"):
         setattr(repository, name, mock.MagicMock())
     repository.Gtk.Application = object
-    with mock.patch.dict(sys.modules, {"gi": gi, "gi.repository": repository}), \
-            mock.patch.object(sys, "dont_write_bytecode", True):
-        loader = importlib.machinery.SourceFileLoader("kiosk", str(KIOSK / "kiosk"))
-        module = importlib.util.module_from_spec(importlib.util.spec_from_loader("kiosk", loader))
-        loader.exec_module(module)
-    return module
+    with mock.patch.dict(sys.modules, {"gi": gi, "gi.repository": repository}):
+        return load_script("kiosk")
 
 
 kiosk = load_kiosk()
+student_details = load_script("student-details")
 
 
 class PageRules(unittest.TestCase):
@@ -172,6 +180,83 @@ class Settings(unittest.TestCase):
         self.assertNotIn("exam-wifi.nmconnection", self.apply("EXAM_URL=https://e.org/\n"))
 
 
+class Student(unittest.TestCase):
+    """The block is read from a stick that a student may have changed."""
+
+    @staticmethod
+    def block(data, length=None, checksum=None, version="EXAM-STUDENT 1"):
+        data = data if isinstance(data, bytes) else json.dumps(data).encode()
+        length = len(data) if length is None else length
+        checksum = checksum or hashlib.sha256(data).hexdigest()
+        return f"{version}\n{length}\n{checksum}\n".encode() + data + bytes(200)
+
+    def test_valid(self):
+        for details in ({"student_id": "S-0001"}, {"student_id": "S-1", "name": "Zoë O'Neil", "hall": ""},
+                        {"student_id": "S-2", "name": "क्\u200dष = \"x\""}):
+            self.assertEqual(student_details.parse(self.block(details)), details)
+
+    def test_no_student(self):
+        for empty in (b"", bytes(65536)):
+            self.assertEqual(student_details.parse(empty), {})
+
+    def test_damaged_or_changed(self):
+        good = {"student_id": "S-0001"}
+        many = {"student_id": "x"} | {f"k{n}": "v" for n in range(50)}
+        for name, block in {
+            "garbage": b"\x7fELF" + bytes(range(256)),
+            "only a header": b"EXAM-STUDENT 1",
+            "other version": self.block(good, version="EXAM-STUDENT 2"),
+            "wrong checksum": self.block(good, checksum="0" * 64),
+            "wrong length": self.block(good, length=5),
+            "huge length": self.block(good, length=99999),
+            "negative length": self.block(good, length=-1),
+            "not text": self.block(b"\xff\xfe"),
+            "not JSON": self.block(b"{"),
+            "nested": self.block(b"[" * 50000),
+            "a list": self.block(["student_id"]),
+            "a number": self.block({"student_id": 7}),
+            "no student": self.block({"name": "x"}),
+            "empty student": self.block({"student_id": ""}),
+            "bad key": self.block(good | {"EXAM_URL": "x"}),
+            "line break": self.block(good | {"name": "a\nSTUDENT_MISSING="}),
+            "half character": self.block(b'{"student_id": "\\ud800"}'),
+            "long value": self.block(good | {"name": "x" * 1001}),
+            "too many": self.block(many),
+            "twice": self.block(b'{"student_id": "a", "student_id": "b"}'),
+        }.items():
+            with self.subTest(name), self.assertRaises(ValueError):
+                student_details.parse(block)
+
+    def run_main(self, address, block):
+        with tempfile.TemporaryDirectory() as folder:
+            conf = pathlib.Path(folder, "exam.conf")
+            conf.write_text(f"EXAM_URL={address}\n")
+            with mock.patch.object(sys, "stdin", mock.Mock(buffer=io.BytesIO(block))), \
+                    mock.patch.object(sys, "stderr", io.StringIO()):
+                student_details.main(conf, folder)
+            return json.loads(pathlib.Path(folder, "student.json").read_text()), pathlib.Path(folder, "student.env").read_text()
+
+    def test_exam_needs_the_details_it_names(self):
+        address = "https://e.org/start?student={student_id}&hall={hall}"
+        block = self.block({"student_id": "S-1", "hall": "B"})
+        self.assertEqual(self.run_main(address, block)[1], "STUDENT_MISSING=\n")
+        self.assertEqual(self.run_main(address, self.block({"student_id": "S-1"}))[1], "STUDENT_MISSING=hall\n")
+        self.assertEqual(self.run_main(address, b"damaged"), ({}, "STUDENT_MISSING=student_id\n"))
+        self.assertEqual(self.run_main("https://e.org/", bytes(65536)), ({}, "STUDENT_MISSING=\n"))
+
+    def test_details_cannot_change_where_the_exam_opens(self):
+        nasty = "x&admin=1#/../?a=b@evil.example/%0a é"
+        address = kiosk.fill_in("https://e.org/start/{student_id}?n={name}", {"student_id": nasty, "name": nasty})
+        self.assertTrue(address.startswith("https://e.org/start/x%26admin%3D1%23%2F..%2F%3Fa%3Db%40evil.example%2F%250a%20%C3%A9?n=x%26"))
+        self.assertTrue(kiosk.Rules("https://e.org/", "").allows(address))
+        for bad in ("https://{student_id}/", "https://a@{name}.org/x", "e.org/{name}", ""):
+            with self.assertRaises(ValueError):
+                kiosk.fill_in(bad, {"student_id": "a", "name": "b"})
+
+    def test_other_settings_never_see_the_details(self):
+        self.assertNotIn("student", (KIOSK / "apply-config").read_text(encoding="utf-8").lower())
+
+
 class RunApps(unittest.TestCase):
     def test_proctor_is_restarted_and_ends_with_the_exam(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -223,7 +308,7 @@ class Shipped(unittest.TestCase):
 
     def test_no_extra_ways_in(self):
         packages = (ROOT / "packages.txt").read_text(encoding="utf-8").split()
-        for name in ("sudo", "openssh-server", "udisks2", "gvfs", "snapd", "xterm"):
+        for name in ("gnome-initial-setup", "cloud-init", "sudo", "openssh-server", "udisks2", "gvfs", "snapd", "xterm"):
             self.assertNotIn(name, packages)
 
 

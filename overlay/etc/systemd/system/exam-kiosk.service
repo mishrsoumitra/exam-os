@@ -1,8 +1,8 @@
 [Unit]
 Description=Full-screen exam browser
-After=exam-config.service exam-dns.service systemd-logind.service dbus.socket
+After=exam-config.service exam-student.service exam-dns.service systemd-logind.service dbus.socket
 Wants=dbus.socket systemd-logind.service
-Requires=exam-config.service
+Requires=exam-config.service exam-student.service
 Wants=exam-dns.service
 StartLimitIntervalSec=0
 
@@ -19,6 +19,7 @@ StandardError=journal
 UtmpIdentifier=tty1
 UtmpMode=user
 EnvironmentFile=/run/exam/env
+EnvironmentFile=/run/exam/student.env
 ExecStart=/usr/lib/exam-kiosk/start-session
 Restart=always
 RestartSec=1
