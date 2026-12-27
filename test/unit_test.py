@@ -46,15 +46,7 @@ def load_kiosk():
 kiosk = load_kiosk()
 
 
-def load_hardware_check():
-    with mock.patch.object(sys, "dont_write_bytecode", True):
-        loader = importlib.machinery.SourceFileLoader("hardware_check", str(KIOSK / "hardware-check"))
-        module = importlib.util.module_from_spec(importlib.util.spec_from_loader("hardware_check", loader))
-        loader.exec_module(module)
-    return module
-
-
-hardware = load_hardware_check()
+hardware = load_script("hardware-check")
 student_details = load_script("student-details")
 
 
@@ -469,7 +461,7 @@ class Hardware(unittest.TestCase):
     def test_nothing_in_the_start_waits_for_the_check(self):
         units = ROOT / "overlay/etc/systemd/system"
         self.assertNotIn("WantedBy", (units / "exam-hardware.service").read_text())
-        for unit in units.glob("*"):
+        for unit in filter(pathlib.Path.is_file, units.rglob("*")):
             if not unit.name.startswith("exam-hardware."):
                 self.assertNotIn("exam-hardware", unit.read_text(), unit.name)
 
