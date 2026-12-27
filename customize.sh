@@ -34,6 +34,22 @@ systemctl --root="$root" mask ldconfig.service systemd-journal-catalog-update.se
   netplan-configure.service NetworkManager-dispatcher.service systemd-pcrphase.service \
   systemd-pcrphase-sysinit.service
 
+# Let the login services, which the exam session needs, start without waiting for
+# the rest of the basic system.
+# dbus already states its own order; the others would get it by default.
+for unit in dbus.service dbus.socket systemd-logind.service user-runtime-dir@.service; do
+  own_order='After=systemd-tmpfiles-setup.service'
+  grep -q '^DefaultDependencies=no' "$root/usr/lib/systemd/system/$unit" ||
+    own_order+='\nDefaultDependencies=no\nConflicts=shutdown.target\nBefore=shutdown.target'
+  sed -E -e '/^(After|Wants)=/s/ ?(sysinit|basic)\.target//g' -e "s/^\[Unit\]\$/&\n$own_order/" \
+    "$root/usr/lib/systemd/system/$unit" > "$root/etc/systemd/system/$unit"
+done
+# These look for disks, consoles and settings of an installed system at every start.
+mkdir -p "$root/etc/systemd/system-generators"
+for generator in netplan systemd-{factory-reset,fstab,getty,gpt-auto,hibernate-resume,rc-local,ssh,system-update,sysv,tpm2}-generator; do
+  ln -sf /dev/null "$root/etc/systemd/system-generators/$generator"
+done
+
 # AppArmor compiles its profiles at every start. Keep the one this image uses
 # (it lets the browser build its sandbox) and drop those of absent programs.
 find "$root/etc/apparmor.d" -maxdepth 1 -type f ! -name bwrap-userns-restrict -delete
