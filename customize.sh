@@ -99,6 +99,15 @@ version=${kernel#vmlinuz-}
 cp "$root/boot/$kernel" "$bootdir/vmlinuz"
 chroot "$root" dpkg-query -W > "$bootdir/packages.manifest"
 
+# Debian splits firmware into many packages. Stop if a kind that laptops need for
+# screen, Wi-Fi, Bluetooth or sound is missing.
+for kind in amdgpu ath10k ath11k ath12k brcm/brcmfmac i915 xe intel/ibt- intel/sof iwlwifi mediatek/BT_ mediatek/WIFI_ \
+  mrvl nvidia qca/ rtl_bt/ rtw88/ rtw89/ cirrus/cs35l ti/tas2781,TAS2XXX,TIAS; do
+  found=$(IFS=,; for name in $kind; do find "$root/usr/lib/firmware" -path "$root/usr/lib/firmware*/$name*" -print -quit; done)
+  [[ -n $found ]] || missing_firmware+=" $kind"
+done
+[[ -z ${missing_firmware:-} ]] || { echo "missing firmware:$missing_firmware" >&2; exit 1; }
+
 # Boot loaders come from the same dated archive but are not installed.
 tmp=$root/tmp/bootloaders
 mkdir -p "$tmp/debs" "$tmp/x"
