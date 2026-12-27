@@ -69,7 +69,9 @@ def main(conf, folder):
     address = re.search(r"(?m)^EXAM_URL=(.*)$", pathlib.Path(conf).read_text(encoding="utf-8", errors="replace"))
     folder = pathlib.Path(folder)
     (folder / "student.json").write_text(json.dumps(details), encoding="utf-8")
-    (folder / "student.env").write_text(f"STUDENT_MISSING={missing(address[1] if address else '', details)}\n")
+    # start-session waits for this file, so it must be complete when it appears.
+    (folder / "student.new").write_text(f"STUDENT_MISSING={missing(address[1] if address else '', details)}\n")
+    (folder / "student.new").rename(folder / "student.env")
 
 
 if __name__ == "__main__":
