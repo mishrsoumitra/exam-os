@@ -154,9 +154,9 @@ class Settings(unittest.TestCase):
         files = self.apply("EXAM_URL=https://user@exam.example.org:8443/a?b=c:d\n"
                            "ALLOWED_HOSTS=*.cdn.example.net, login.example.com ,two words,bad/host,10.1.2.3\r\n")
         servers = re.findall(r"^server=/(.*)/127\.0\.0\.53$", files["dnsmasq.conf"], re.M)
-        self.assertEqual(servers, ["ntp.ubuntu.com", "exam.example.org", "cdn.example.net", "login.example.com"])
+        self.assertEqual(servers, ["debian.pool.ntp.org", "exam.example.org", "cdn.example.net", "login.example.com"])
         self.assertIn("no-resolv", files["dnsmasq.conf"])
-        self.assertNotIn("nftset=/ntp.ubuntu.com/", files["dnsmasq.conf"])
+        self.assertNotIn("nftset=/debian.pool.ntp.org/", files["dnsmasq.conf"])
         self.assertIn("allowed4 { 10.1.2.3 }", files["nft"])
         self.assertIn("webports { 8443 }", files["nft"])
         self.assertIn("two words", files["errors"])
@@ -538,6 +538,23 @@ class Shipped(unittest.TestCase):
         packages = (ROOT / "packages.txt").read_text(encoding="utf-8").split()
         for name in ("gnome-initial-setup", "cloud-init", "sudo", "openssh-server", "udisks2", "gvfs", "snapd", "xterm", "bluez"):
             self.assertNotIn(name, packages)
+
+
+class NoConflictMarkers(unittest.TestCase):
+    """systemd only warns about lines it does not know, so a half-finished merge
+    in a unit file would still start and pass the other tests."""
+
+    def test_no_file_has_conflict_markers(self):
+        found = []
+        for path in ROOT.rglob("*"):
+            if ".git" in path.parts or path.is_symlink() or not path.is_file():
+                continue
+            if path.suffix in (".iso", ".bin", ".pyc"):
+                continue
+            for number, line in enumerate(path.read_bytes().splitlines(), 1):
+                if line.startswith((b"<" * 7 + b" ", b">" * 7 + b" ")):
+                    found.append(f"{path.relative_to(ROOT)}:{number}")
+        self.assertEqual(found, [])
 
 
 if __name__ == "__main__":

@@ -49,7 +49,7 @@ url_host=${url_host%:*}
 {
   printf '%s\n' port=53 listen-address=127.0.0.1 bind-interfaces no-resolv no-hosts no-negcache
   # For the system clock, which the exam account cannot use.
-  printf '%s\n' server=/ntp.ubuntu.com/127.0.0.53
+  printf '%s\n' server=/debian.pool.ntp.org/127.0.0.53
   IFS=, read -ra hosts <<< "$url_host,${cfg[ALLOWED_HOSTS]}"
   for host in "${hosts[@]}"; do
     read -r host <<< "$host"

@@ -1,6 +1,6 @@
 # Exam OS
 
-A USB stick image that starts a PC straight into one full-screen exam. There is no desktop, no terminal and no login. It is built from Ubuntu 26.04 LTS packages only and never touches the PC's own disk.
+A USB stick image that starts a PC straight into one full-screen exam. There is no desktop, no terminal and no login. It is built from Debian 13 packages only and never touches the PC's own disk.
 
 It is meant for supervised halls: students bring laptops, you write and hand out the sticks, and an invigilator is present.
 
@@ -11,14 +11,14 @@ It is meant for supervised halls: students bring laptops, you write and hand out
 You need an x86-64 Ubuntu 24.04 or newer machine, about 10 GB free, and 5 to 10 minutes.
 
 ```
-sudo apt install mmdebstrap squashfs-tools xorriso mtools sbsigntool ubuntu-keyring cpio zstd
+sudo apt install mmdebstrap squashfs-tools xorriso mtools sbsigntool debian-archive-keyring cpio zstd xz-utils
 cp exam.example.conf exam.conf    # then edit exam.conf
 sudo ./build.sh
 ```
 
-The result is `out/exam-os.iso` (about 1.2 GB). After changing only `exam.conf`, run `sudo ./build.sh iso`, which takes seconds.
+The result is `out/exam-os.iso` (about 0.9 GB). After changing only `exam.conf`, run `sudo ./build.sh iso`, which takes seconds.
 
-Every package comes from a dated copy of the Ubuntu archive (`snapshot` in `build.sh`), so the same scripts give the same image. Move that date forward before each exam season to pick up security fixes, then test again.
+Every package comes from a dated copy of the Debian archive (`snapshot` in `build.sh`), so the same scripts give the same image. Move that date forward before each exam season to pick up security fixes, then test again.
 
 ## Settings
 
@@ -53,7 +53,7 @@ Only the host in `EXAM_URL` and the names in `ALLOWED_HOSTS` can be reached, by 
 
 - Allowing `example.org` also lets apps look up its subdomains. The built-in browser is stricter: it only opens exact names, or subdomains if you write `*.example.org`.
 - If an allowed host shares its address with other sites, as large content networks do, the firewall alone cannot tell them apart. Those sites still cannot be looked up by name.
-- The system clock may also contact `ntp.ubuntu.com`.
+- The system clock may also contact `debian.pool.ntp.org`.
 
 ## Put it on a USB stick
 
@@ -144,8 +144,8 @@ About 205 MB is read from the stick before the exam page shows. By arithmetic al
 
 **Hardware**
 - 64-bit Intel and AMD PCs only. No Windows-on-ARM laptops and no Apple Silicon Macs.
-- Drivers are what Ubuntu's kernel and firmware packages include. NVIDIA cards use the open driver. A few Wi-Fi chips that need separately built drivers will not work. This is broad, but not the same as Windows.
-- The Secure Boot signature uses Microsoft's 2011 certificate, like Ubuntu 26.04's own media. A new PC that trusts only the 2023 certificate will refuse it until Ubuntu ships a newer one. Some PCs also need "allow Microsoft third-party CA" switched on.
+- Drivers are what Debian's kernel and the firmware in `packages.txt` include. Both come from Debian's backports, which are newer but get security fixes on a best-effort basis (`newer-drivers.pref`). NVIDIA cards use the open driver. A few Wi-Fi chips that need separately built drivers will not work. This is broad, but not the same as Windows.
+- The boot loader is signed with Microsoft's 2011 and 2023 certificates, so PCs that trust either can start it with Secure Boot on. Some PCs need "allow Microsoft third-party CA" switched on.
 - Changing Secure Boot or boot settings can make Windows ask for a BitLocker recovery key. Students should have theirs before exam day.
 
 **Features**
@@ -159,6 +159,7 @@ About 205 MB is read from the stick before the exam page shows. By arithmetic al
 
 ## Why these parts
 
-- `dracut` live start, Ubuntu 26.04's default start-up system. Ubuntu's `casper` live system was avoided because it depends on `sudo`.
+- Debian 13, because it started as fast as Ubuntu 26.04 in our tests, its image is smaller, and its boot loader is also signed with Microsoft's newer certificate.
+- Our own small first stage (`early/init`), because the usual ones look at every device first and are slower.
 - `cage`, a display program that shows exactly one app and ignores console switching unless told otherwise.
-- A small WebKitGTK browser, because Ubuntu offers Firefox and Chromium only as snaps, which are not covered by the dated archive.
+- A small WebKitGTK browser, because it shows one page and nothing else.

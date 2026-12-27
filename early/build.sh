@@ -21,9 +21,9 @@ done
 # The listed drivers, then whatever modules.dep says they need.
 while read -r path; do
   [[ -z $path || $path == \#* ]] && continue
-  # A path is a folder, or one driver without its .zst ending.
-  [[ -d $source/kernel/$path ]] || path=$path.zst
-  found=$(cd "$source" && find "kernel/$path" -name '*.ko.zst')
+  # A path is a folder, or one driver without its .xz ending.
+  [[ -d $source/kernel/$path ]] || path=$path.xz
+  found=$(cd "$source" && find "kernel/$path" -name '*.ko.xz')
   [[ -n $found ]] || { echo "early/drivers.txt: no driver at $path" >&2; exit 1; }
   while read -r module; do
     grep "^$module:" "$source/modules.dep" | tr -d ':' | tr ' ' '\n'
@@ -31,8 +31,8 @@ while read -r path; do
 done < "$here/drivers.txt" | sort -u | while read -r module; do
   [[ -n $module ]] || continue
   install -d "$target/$(dirname "$module")"
-  # Unpacked, because busybox cannot read .zst. The signatures stay valid.
-  zstd -dqf "$source/$module" -o "$target/${module%.zst}"
+  # Unpacked, because busybox cannot read .xz. The signatures stay valid.
+  xz -dc "$source/$module" > "$target/${module%.xz}"
 done
 cp "$source"/modules.{order,builtin,builtin.modinfo} "$target/"
 chroot "$root" depmod -b "/tmp/$(basename "$work")" "$version"
