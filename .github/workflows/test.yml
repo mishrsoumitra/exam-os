@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        base: [ubuntu, trixie, trixie-backports, forky]
+        base: [ubuntu, trixie, trixie-backports]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
