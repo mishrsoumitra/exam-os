@@ -74,9 +74,8 @@ dd if="$disk" of="$live/student" bs=4096 count=16 skip=$((end - 256)) 2> /dev/nu
 # Read in small pieces, see 61-exam-readahead.rules.
 echo 128 > "/sys/block/${disk##*/}/queue/read_ahead_kb"
 echo 128 > /sys/block/loop0/queue/read_ahead_kb
-# threads=multi unpacks on all processor cores. The default is one core.
 if ! losetup -r /dev/loop0 "$live/live/LiveOS/squashfs.img" ||
-  ! mount -t squashfs -o ro,nodev,threads=multi /dev/loop0 "$live/system"; then
+  ! mount -t squashfs -o ro,nodev /dev/loop0 "$live/system"; then
   fail 'The exam USB stick is damaged.'
 fi
 # Changes go to memory and are gone when the computer is switched off.
