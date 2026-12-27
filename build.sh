@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds a live, locked-down Ubuntu 26.04 LTS exam image.
+# Builds a live, locked-down Debian 13 exam image.
 #   sudo ./build.sh          full build
 #   sudo ./build.sh iso      repack only, after editing exam.conf
 # It only writes inside ./build and ./out. It never writes to a disk device.
@@ -10,17 +10,17 @@ build=${BUILD_DIR:-$here/build}
 out=${OUT_DIR:-$here/out}
 conf=${EXAM_CONF:-$here/exam.conf}
 
-# Every package comes from this dated copy of the Ubuntu archive. Move the date
+# Every package comes from this dated copy of the Debian archive. Move the date
 # forward to pick up security updates, then rebuild and retest.
 snapshot=${SNAPSHOT:-20261226T000000Z}
-mirror=https://snapshot.ubuntu.com/ubuntu/$snapshot
-suite=resolute
+archive=https://snapshot.debian.org/archive
+suite=trixie
 label=EXAMOS
 
 die() { echo "error: $*" >&2; exit 1; }
 [[ $EUID -eq 0 ]] || die "run this with sudo"
 [[ $(uname -m) == x86_64 ]] || die "build on an x86-64 machine"
-for tool in mmdebstrap mksquashfs xorriso mformat mcopy sbverify cpio zstd; do
+for tool in mmdebstrap mksquashfs xorriso mformat mcopy sbverify cpio zstd xz; do
   command -v "$tool" >/dev/null || die "missing $tool, see README.md for the packages to install"
 done
 
@@ -44,18 +44,22 @@ build_rootfs() {
     packages+=,$deb
     app_hook=(--hook-dir=/usr/share/mmdebstrap/hooks/file-mirror-automount)
   done
-  local keyring=/usr/share/keyrings/ubuntu-archive-keyring.gpg
+  local keyring=/usr/share/keyrings/debian-archive-keyring.gpg
+  # An old copy says that it is out of date. That is what we want here.
+  local options='[check-valid-until=no]' parts='main non-free-firmware'
   mmdebstrap --mode=root --variant=apt --architectures=amd64 \
-    --components=main,universe --keyring="$keyring" \
+    --components=main,non-free-firmware --keyring="$keyring" \
     --include="$packages" "${app_hook[@]}" \
+    --setup-hook="install -D -m 0644 '$here/newer-drivers.pref' \"\$1/etc/apt/preferences.d/exam.pref\"" \
     --dpkgopt='path-exclude=/usr/share/man/*' \
     --dpkgopt='path-exclude=/usr/share/doc/*' \
     --dpkgopt='path-include=/usr/share/doc/*/copyright' \
     --customize-hook="'$here/customize.sh' \"\$1\" '$here/overlay' '$build/bootfiles'" \
     "$suite" "$build/rootfs" \
-    "deb $mirror $suite main universe" \
-    "deb $mirror $suite-updates main universe" \
-    "deb $mirror $suite-security main universe"
+    "deb $options $archive/debian/$snapshot $suite $parts" \
+    "deb $options $archive/debian/$snapshot $suite-updates $parts" \
+    "deb $options $archive/debian/$snapshot $suite-backports $parts" \
+    "deb $options $archive/debian-security/$snapshot $suite-security $parts"
 }
 
 pack_rootfs() {
@@ -89,12 +93,17 @@ build_iso() {
   for signed in shimx64.efi grubx64.efi vmlinuz; do
     sbverify --list "$bootfiles/$signed" 2>/dev/null | grep 'issuer:' >/dev/null || die "$signed is not signed"
   done
+  # Some new PCs trust only the 2023 certificate, and older ones only the 2011 one.
+  local year
+  for year in 2011 2023; do
+    sbverify --list "$bootfiles/shimx64.efi" 2>/dev/null | grep "issuer:.*UEFI CA $year" >/dev/null || die "the boot loader lacks Microsoft's $year signature"
+  done
 
   local iso=$build/iso
   rm -rf "${build:?}/iso"
   mkdir -p "$iso"/{.disk,boot/grub/i386-pc,LiveOS}
-  # Ubuntu's signed GRUB finds the boot medium by looking for this file.
-  echo "Ubuntu 26.04 based exam image, packages from $snapshot" > "$iso/.disk/info"
+  # Debian's signed GRUB finds the boot medium by looking for this file.
+  echo "Debian 13 based exam image, packages from $snapshot" > "$iso/.disk/info"
   cp "$here/grub.cfg" "$iso/boot/grub/grub.cfg"
   cp "$bootfiles/vmlinuz" "$bootfiles/initrd.img" "$iso/boot/"
   cp "$bootfiles/eltorito.img" "$iso/boot/grub/i386-pc/"

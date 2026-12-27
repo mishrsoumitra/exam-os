@@ -41,7 +41,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            mmdebstrap squashfs-tools xorriso mtools sbsigntool ubuntu-keyring cpio zstd \
+            mmdebstrap squashfs-tools xorriso mtools sbsigntool debian-archive-keyring cpio zstd xz-utils \
             qemu-system-x86 ovmf dosfstools
       - name: Allow hardware virtualization
         run: |
@@ -57,7 +57,7 @@ jobs:
           path: |
             build/squashfs.img
             build/bootfiles
-          key: system-${{ hashFiles('build.sh', 'customize.sh', 'packages.txt', 'early/**', 'overlay/**', 'apps/**') }}
+          key: system-${{ hashFiles('build.sh', 'customize.sh', 'packages.txt', 'newer-drivers.pref', 'early/**', 'overlay/**', 'apps/**') }}
       - name: Build the system image
         if: steps.cache.outputs.cache-hit != 'true'
         run: |

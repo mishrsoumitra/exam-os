@@ -27,11 +27,11 @@ systemctl --root="$root" enable exam-config.service exam-dns.service exam-kiosk.
 systemctl --root="$root" mask getty@.service serial-getty@.service console-getty.service \
   container-getty@.service autovt@.service debug-shell.service ctrl-alt-del.target \
   NetworkManager-wait-online.service getty-static.service apt-daily.timer apt-daily-upgrade.timer \
-  dpkg-db-backup.timer e2scrub_all.timer e2scrub_reap.service fstrim.timer motd-news.timer
+  dpkg-db-backup.timer e2scrub_all.timer e2scrub_reap.service fstrim.timer
 # Work that is only useful on an installed system, but would run at every live start.
 systemctl --root="$root" mask ldconfig.service systemd-journal-catalog-update.service \
   systemd-update-done.service systemd-sysusers.service systemd-binfmt.service \
-  netplan-configure.service NetworkManager-dispatcher.service systemd-pcrphase.service \
+  NetworkManager-dispatcher.service systemd-pcrphase.service \
   systemd-pcrphase-sysinit.service
 
 # Let the login services, which the exam session needs, start without waiting for
@@ -46,13 +46,9 @@ for unit in dbus.service dbus.socket systemd-logind.service user-runtime-dir@.se
 done
 # These look for disks, consoles and settings of an installed system at every start.
 mkdir -p "$root/etc/systemd/system-generators"
-for generator in netplan systemd-{factory-reset,fstab,getty,gpt-auto,hibernate-resume,rc-local,ssh,system-update,sysv,tpm2}-generator; do
+for generator in systemd-{factory-reset,fstab,getty,gpt-auto,hibernate-resume,rc-local,ssh,system-update,sysv,tpm2}-generator; do
   ln -sf /dev/null "$root/etc/systemd/system-generators/$generator"
 done
-
-# AppArmor compiles its profiles at every start. Keep the one this image uses
-# (it lets the browser build its sandbox) and drop those of absent programs.
-find "$root/etc/apparmor.d" -maxdepth 1 -type f ! -name bwrap-userns-restrict -delete
 
 # Files that every start needs. "startup" lists all of them; build.sh puts them
 # first in the system image. "preload" lists those of the browser, which "first"
@@ -86,7 +82,7 @@ tidy() {
   printf '%s\n' /usr/lib/modules/*/modules.*.bin /usr/lib/modules/*/kernel/{fs/autofs/autofs4,net/netfilter/nf_tables}.ko*
   with_libraries /usr/lib/systemd/systemd{,-executor,-journald,-udevd,-resolved,-logind,-timesyncd,-hostnamed} \
     /usr/bin/{udevadm,systemd-tmpfiles,dbus-daemon,setpriv} \
-    /usr/sbin/{nft,apparmor_parser,dnsmasq,NetworkManager,wpa_supplicant} "$lib"/NetworkManager/*/*.so \
+    /usr/sbin/{nft,dnsmasq,NetworkManager,wpa_supplicant} "$lib"/NetworkManager/*/*.so \
     "$lib"/security/pam_{unix,systemd}.so
   find /etc /usr/lib/systemd/system /usr/lib/udev /usr/lib/tmpfiles.d /usr/lib/exam-kiosk -type f \
     ! -path '/etc/apt/*' ! -name '*.hwdb'
@@ -107,14 +103,14 @@ chroot "$root" dpkg-query -W > "$bootdir/packages.manifest"
 tmp=$root/tmp/bootloaders
 mkdir -p "$tmp/debs" "$tmp/x"
 (cd "$tmp/debs" && APT_CONFIG=$MMDEBSTRAP_APT_CONFIG apt-get download -o APT::Sandbox::User=root \
-  shim-signed grub-efi-amd64-signed grub-pc-bin grub2-common libdevmapper1.02.1 busybox-static)
+  shim-signed grub-efi-amd64-signed grub-pc-bin grub2-common grub-common shim-helpers-amd64-signed libdevmapper1.02.1 busybox-static)
 for deb in "$tmp"/debs/*.deb; do
   dpkg-deb -x "$deb" "$tmp/x"
   # shellcheck disable=SC2016
   dpkg-deb -W --showformat='${Package}\t${Version}\n' "$deb" >> "$bootdir/packages.manifest"
 done
-cp "$tmp/x/usr/lib/shim/shimx64.efi.signed.latest" "$bootdir/shimx64.efi"
-cp "$tmp/x/usr/lib/shim/mmx64.efi" "$bootdir/mmx64.efi"
+cp "$tmp/x/usr/lib/shim/shimx64.efi.signed" "$bootdir/shimx64.efi"
+cp "$tmp/x/usr/lib/shim/mmx64.efi.signed" "$bootdir/mmx64.efi"
 cp "$tmp/x/usr/lib/grub/x86_64-efi-signed/gcdx64.efi.signed" "$bootdir/grubx64.efi"
 cp "$tmp/x/usr/lib/grub/i386-pc/boot_hybrid.img" "$bootdir/"
 chroot "$root" env LD_LIBRARY_PATH=/tmp/bootloaders/x/usr/lib/x86_64-linux-gnu \

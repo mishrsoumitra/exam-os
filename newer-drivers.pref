@@ -1,0 +1,6 @@
+Explanation: Take the kernel, which holds the drivers, and the firmware from
+Explanation: Debian's backports: newer versions, made for this Debian release.
+Explanation: They support newer laptops. Everything else is plain Debian 13.
+Package: src:linux src:linux-signed-amd64 src:firmware-nonfree src:firmware-sof
+Pin: release n=trixie-backports
+Pin-Priority: 990

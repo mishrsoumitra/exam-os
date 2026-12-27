@@ -150,9 +150,9 @@ class Settings(unittest.TestCase):
         files = self.apply("EXAM_URL=https://user@exam.example.org:8443/a?b=c:d\n"
                            "ALLOWED_HOSTS=*.cdn.example.net, login.example.com ,two words,bad/host,10.1.2.3\r\n")
         servers = re.findall(r"^server=/(.*)/127\.0\.0\.53$", files["dnsmasq.conf"], re.M)
-        self.assertEqual(servers, ["ntp.ubuntu.com", "exam.example.org", "cdn.example.net", "login.example.com"])
+        self.assertEqual(servers, ["debian.pool.ntp.org", "exam.example.org", "cdn.example.net", "login.example.com"])
         self.assertIn("no-resolv", files["dnsmasq.conf"])
-        self.assertNotIn("nftset=/ntp.ubuntu.com/", files["dnsmasq.conf"])
+        self.assertNotIn("nftset=/debian.pool.ntp.org/", files["dnsmasq.conf"])
         self.assertIn("allowed4 { 10.1.2.3 }", files["nft"])
         self.assertIn("webports { 8443 }", files["nft"])
         self.assertIn("two words", files["errors"])
