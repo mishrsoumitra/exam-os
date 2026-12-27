@@ -28,6 +28,9 @@ systemctl --root="$root" mask getty@.service serial-getty@.service console-getty
   container-getty@.service autovt@.service debug-shell.service ctrl-alt-del.target \
   NetworkManager-wait-online.service getty-static.service apt-daily.timer apt-daily-upgrade.timer \
   dpkg-db-backup.timer e2scrub_all.timer e2scrub_reap.service fstrim.timer
+# No service manager for the exam account: nothing uses it, and the session would
+# wait for it. An app that needs a session bus can use dbus-run-session.
+systemctl --root="$root" mask user@.service
 # Work that is only useful on an installed system, but would run at every live start.
 systemctl --root="$root" mask ldconfig.service systemd-journal-catalog-update.service \
   systemd-update-done.service systemd-sysusers.service systemd-binfmt.service \
