@@ -1,103 +1,39 @@
-name: Compare bases
+name: Debug Debian
 on:
   push:
     branches: [experiment-bases]
 permissions:
   contents: read
 jobs:
-  alpine:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - run: docker run --rm -v "$PWD/experiment:/e:ro" alpine:latest sh /e/alpine.sh
-  boot:
+  debug:
     strategy:
       fail-fast: false
       matrix:
-        base: [ubuntu, trixie, trixie-backports]
+        variant: [plain, old-nm-file, no-dad]
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 40
     env:
       BUILD_DIR: ${{ github.workspace }}/build
-      EXAM_CONF: ${{ github.workspace }}/test/exam.conf
       OUT_DIR: ${{ github.workspace }}/out
+      EXAM_CONF: ${{ github.workspace }}/test/exam.conf
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            mmdebstrap squashfs-tools xorriso mtools sbsigntool debian-archive-keyring cpio zstd xz-utils \
-            qemu-system-x86 ovmf dosfstools
-      - name: Allow hardware virtualization
-        run: |
-          sed -i 's/^  rm -rf --one-file-system "${build:?}\/rootfs"$/  true/' build.sh
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends mmdebstrap squashfs-tools xorriso mtools sbsigntool \
+            debian-archive-keyring cpio zstd xz-utils qemu-system-x86 ovmf dosfstools > /dev/null
+          sudo chmod 666 /dev/kvm
+      - run: |
+          [ ${{ matrix.variant }} != old-nm-file ] || echo '#' > overlay/etc/NetworkManager/conf.d/10-globally-managed-devices.conf
+          [ ${{ matrix.variant }} != no-dad ] || rm overlay/etc/NetworkManager/conf.d/20-exam.conf
+          sed -i 's/ quiet loglevel=3/ console=ttyS0 loglevel=7 systemd.journald.forward_to_console=1 systemd.show_status=true/; s/systemd.show_status=false//' grub.cfg
+          sed -i 's/Xcompression-level 19/Xcompression-level 3/' build.sh
           sudo --preserve-env=BUILD_DIR,EXAM_CONF,OUT_DIR ./build.sh > build.log 2>&1 || { tail -40 build.log; exit 1; }
           sudo chown -R "$USER" build out || true
-      - name: Sizes
+          find build/rootfs/usr/lib/firmware 2>/dev/null | head -1
+      - run: timeout 200 python3 test/lockdown_test.py out/exam-os.iso results/lock | grep -E '^(FAIL|All)' || true
+      - if: always()
         run: |
-          r=build/rootfs
-          sudo bash -c "
-            echo SIZE ${{ matrix.base }} packages \$(chroot $r dpkg-query -W | wc -l)
-            echo SIZE ${{ matrix.base }} image MB \$((\$(stat -c %s build/squashfs.img)/1000000))
-            echo SIZE ${{ matrix.base }} start-size MB \$(cat build/bootfiles/start-size)
-            echo SIZE ${{ matrix.base }} early MB \$((\$(stat -c %s build/bootfiles/initrd.img)/1000000)) kernel \$((\$(stat -c %s build/bootfiles/vmlinuz)/1000000))
-            du -sm $r/usr/lib/firmware $r/usr/lib/modules
-            mksquashfs $r build/s.img -noappend -comp zstd -Xcompression-level 19 -b 256K -quiet -no-progress -e usr/lib/firmware usr/lib/modules > /dev/null
-            echo SIZE ${{ matrix.base }} system without drivers, packed MB \$((\$(stat -c %s build/s.img)/1000000)); rm build/s.img"
-          for f in shimx64 grubx64; do echo "== $f"; sbverify --list build/bootfiles/$f.efi | grep -E 'issuer|subject'; done; sbverify --list build/bootfiles/vmlinuz | grep issuer
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          path: |
-            build/squashfs.img
-            build/bootfiles
-          key: system-${{ hashFiles('build.sh', 'customize.sh', 'packages.txt', 'newer-drivers.pref', 'early/**', 'overlay/**', 'apps/**') }}
-      - name: Build the system image
-        if: steps.cache.outputs.cache-hit != 'true'
-        run: |
-          sudo --preserve-env=BUILD_DIR OUT_DIR="$RUNNER_TEMP/shipped" EXAM_CONF="$PWD/exam.example.conf" ./build.sh
-          sudo chown -R "$USER" build
-      # Saved here, so that a failing test does not force a rebuild next time.
-      - name: Keep the system image for the next run
-        if: steps.cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: |
-            build/squashfs.img
-            build/bootfiles
-          key: ${{ steps.cache.outputs.cache-primary-key }}
-      - name: Pack the shipped and test ISOs
-        run: |
-          sudo --preserve-env=BUILD_DIR OUT_DIR="$RUNNER_TEMP/shipped" EXAM_CONF="$PWD/exam.example.conf" ./build.sh iso
-          sudo --preserve-env=BUILD_DIR OUT_DIR="$RUNNER_TEMP/test" EXAM_CONF="$PWD/test/exam.conf" ./build.sh iso
-          sudo chown -R "$USER" build
-          df -h .
-      - name: "Critical: boots fast (5 second limit)"
-        run: python3 test/boot_time.py "$RUNNER_TEMP/test/exam-os.iso" results/boot-time
-      - name: Lockdown with Secure Boot
-        if: success() || failure()
-        run: python3 test/lockdown_test.py "$RUNNER_TEMP/test/exam-os.iso" results/secure-boot
-      - name: Lockdown with old-style BIOS
-        if: success() || failure()
-        run: python3 test/lockdown_test.py "$RUNNER_TEMP/test/exam-os.iso" results/bios --bios
-      - name: Shipped image refuses virtual machines
-        if: success() || failure()
-        run: python3 test/lockdown_test.py "$RUNNER_TEMP/shipped/exam-os.iso" results/refused --refused
-      - name: No exam without a student's details
-        if: success() || failure()
-        run: python3 test/lockdown_test.py "$RUNNER_TEMP/test/exam-os.iso" results/no-student --no-student
-      - name: Keep logs and screenshots
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          path: isos
-      - name: Boot time
-        run: |
-          for d in isos/iso-*; do
-            echo "BASE ${d#isos/iso-}"
-            python3 test/boot_time.py $d/exam-os.iso results/${d#isos/iso-} --starts 5 | sed "s/^/${d#isos\/iso-} /" || true
-          done
+          strings results/lock/serial.log | tail -500
