@@ -1,5 +1,6 @@
 #!/bin/bash
 # Runs as the exam user: picks a drawing method, then starts the exam full screen.
+# With --early, only loads the browser, which then waits for its screen.
 
 # The firmware framebuffer appears before the real graphics driver and is then
 # taken away. Starting on it can leave a black screen, so when the PC has a
@@ -70,8 +71,12 @@ export WLR_LIBINPUT_NO_DEVICES=1
 # refuses to start with it) and stops the session from gaining privileges.
 unprivileged=(setpriv --ambient-caps=-all --inh-caps=-all --no-new-privs)
 
-# Load the browser while the screen is being set up.
-[[ $program == "$here/kiosk" ]] && "${unprivileged[@]}" "$program" --early &
+# exam-early.service loads the browser while the screen is being set up.
+[[ $program == "$here/kiosk" ]] && export EXAM_EARLY=1
+if [[ $1 == --early ]]; then
+  [[ $EXAM_EARLY ]] || exit 0
+  exec "${unprivileged[@]}" "$program" --early
+fi
 
 if ((have_driver == 0)); then
   wait_up_to 30 connectors_reported || echo "no report of a screen connector" >&2
