@@ -86,11 +86,14 @@ tidy() {
   find "$lib/webkitgtk-6.0/injected-bundle" "$lib/gio/modules" -name '*.so'
 } | tidy > /usr/lib/exam-kiosk/preload
 {
+  with_libraries /usr/bin/{bash,kmod}
+  printf '%s\n' /usr/lib/modules/*/modules.*.bin /usr/lib/modules/*/kernel/{fs/autofs/autofs4,net/netfilter/nf_tables}.ko*
   with_libraries /usr/lib/systemd/systemd{,-executor,-journald,-udevd,-resolved,-logind,-timesyncd,-hostnamed} \
-    /usr/bin/{bash,udevadm,systemd-tmpfiles,dbus-daemon,setpriv,kmod} \
+    /usr/bin/{udevadm,systemd-tmpfiles,dbus-daemon,setpriv} \
     /usr/sbin/{nft,apparmor_parser,dnsmasq,NetworkManager,wpa_supplicant} "$lib"/NetworkManager/*/*.so \
     "$lib"/security/pam_{unix,systemd}.so
-  find /etc /usr/lib/systemd/system /usr/lib/udev /usr/lib/tmpfiles.d /usr/lib/exam-kiosk -type f ! -path '/etc/apt/*'
+  find /etc /usr/lib/systemd/system /usr/lib/udev /usr/lib/tmpfiles.d /usr/lib/exam-kiosk -type f \
+    ! -path '/etc/apt/*' ! -name '*.hwdb'
   sed 's,^,/,' /usr/lib/exam-kiosk/preload
   find /usr/lib/python3/dist-packages/gi -name '*.pyc'
   printf '%s\n' /usr/share/fonts/truetype/noto/NotoSans-{Regular,Bold}.ttf /usr/share/glib-2.0/schemas/gschemas.compiled
