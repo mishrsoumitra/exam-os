@@ -14,4 +14,24 @@ if [[ -n $proctor ]]; then
     sleep 1
   done &
 fi
+if [[ $exam != */kiosk ]]; then
+  # Sound for the apps. The built-in browser has sound switched off. Each of these
+  # ends when the exam program does (--pdeathsig).
+  for program in pipewire wireplumber pipewire-pulse; do
+    setpriv --pdeathsig TERM "$program" &
+  done
+  # The built-in browser shows hardware problems itself. For other apps, a
+  # separate message covers the app until it is closed.
+  (
+    # Apps cannot be expected to say when they are ready, so give them a while.
+    sleep 10
+    : > "$XDG_RUNTIME_DIR/check-hardware"
+    until [[ -e /run/exam/hardware.txt ]]; do
+      sleep 1
+      kill -0 $$ 2>/dev/null || exit
+    done
+    [[ -s /run/exam/hardware.txt && ! -e $XDG_RUNTIME_DIR/hardware-message-closed ]] &&
+      exec "${0%/*}/kiosk" --hardware-notice
+  ) &
+fi
 exec "$exam"

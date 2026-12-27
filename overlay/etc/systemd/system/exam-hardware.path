@@ -1,0 +1,8 @@
+[Unit]
+Description=Check the hardware once the exam page is up, or cannot be reached
+
+[Path]
+PathExists=/run/user/1000/check-hardware
+
+[Install]
+WantedBy=graphical.target

@@ -1,5 +1,6 @@
 #!/usr/bin/python3 -I
 """One full-screen web page, limited to the exam's hosts, with no browser UI."""
+import contextlib
 import json
 import os
 import re
@@ -19,6 +20,7 @@ STUDENT = "/run/exam/student.json"
 RETRY_SECONDS = 3
 NETWORK_WAIT_SECONDS = 10
 FIRMWARE_TIMES = "/sys/firmware/acpi/fpdt/boot"
+HARDWARE_PROBLEMS = "/run/exam/hardware.txt"
 
 
 def read_config(path):
@@ -114,6 +116,57 @@ def network_ready(routes="/proc/net/route", resolver="/run/systemd/resolve/resol
     return has_route and "\nnameserver " in "\n" + read_text(resolver)
 
 
+def tell_system(name):
+    """Leaves a mark for this session. exam-hardware.path waits for "check-hardware"."""
+    with contextlib.suppress(OSError, KeyError):
+        open(os.path.join(os.environ["XDG_RUNTIME_DIR"], name), "w", encoding="utf-8").close()
+
+
+def hardware_problems(path=HARDWARE_PROBLEMS):
+    """What the hardware check found: None while it runs, "" if all is well or
+    the student has already closed the message."""
+    if not os.path.exists(path):
+        return None
+    if os.path.exists(os.path.join(os.environ.get("XDG_RUNTIME_DIR", ""), "hardware-message-closed")):
+        return ""
+    return read_text(path)
+
+
+def hardware_message(problems, close):
+    """A box that lists the problems. Its button never takes the keyboard away
+    from the page, so the exam does not see the student leaving it."""
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, halign=Gtk.Align.FILL)
+    for side in ("top", "bottom", "start", "end"):
+        getattr(box, f"set_margin_{side}")(16)
+    title = Gtk.Label(xalign=0, wrap=True)
+    title.set_markup('<span size="large" weight="bold">Problem with this laptop. Please call the invigilator.</span>')
+    box.append(title)
+    for problem in problems.splitlines():
+        box.append(Gtk.Label(label=problem, xalign=0, wrap=True))
+    button = Gtk.Button(label="Close this message", halign=Gtk.Align.START, focusable=False, focus_on_click=False)
+    button.connect("clicked", close)
+    box.append(button)
+    return box
+
+
+class HardwareNotice(Gtk.Application):
+    """A separate full-screen message, for apps that are not the built-in browser."""
+
+    def __init__(self, problems):
+        super().__init__(flags=Gio.ApplicationFlags.NON_UNIQUE)
+        self.problems = problems
+
+    def do_activate(self):
+        box = hardware_message(self.problems, self.on_close)
+        box.set_valign(Gtk.Align.CENTER)
+        box.set_halign(Gtk.Align.CENTER)
+        Gtk.ApplicationWindow(application=self, child=box, decorated=False).present()
+
+    def on_close(self, _button):
+        tell_system("hardware-message-closed")
+        self.quit()
+
+
 class Kiosk(Gtk.Application):
     def __init__(self, config):
         super().__init__(flags=Gio.ApplicationFlags.NON_UNIQUE)
@@ -128,7 +181,12 @@ class Kiosk(Gtk.Application):
         # always has its real size, also while it loads.
         self.layers = Gtk.Overlay()
         self.layers.add_overlay(self.message)
-        window = Gtk.ApplicationWindow(application=self, child=self.layers, decorated=False)
+        # A message about the hardware goes above the page and moves it down, so
+        # that it hides nothing.
+        self.column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.layers.set_vexpand(True)
+        self.column.append(self.layers)
+        window = Gtk.ApplicationWindow(application=self, child=self.column, decorated=False)
         window.connect("close-request", lambda *_: True)
         # cage makes the window fill the screen. Do not call fullscreen() here:
         # cage 0.2.1 aborts if a window asks before it is first shown.
@@ -148,7 +206,22 @@ class Kiosk(Gtk.Application):
         else:
             self.say("Connecting to the exam…")
             self.start_browser()
+            GLib.timeout_add_seconds(1, self.on_hardware_wait)
         window.present()
+
+    def on_hardware_wait(self):
+        problems = hardware_problems()
+        if problems is None:
+            return GLib.SOURCE_CONTINUE
+        if problems:
+            box = hardware_message(problems, self.on_hardware_closed)
+            self.column.prepend(box)
+            print("hardware message shown", file=sys.stderr, flush=True)
+        return GLib.SOURCE_REMOVE
+
+    def on_hardware_closed(self, _button):
+        tell_system("hardware-message-closed")
+        self.column.remove(self.column.get_first_child())
 
     def say(self, text):
         self.message.set_markup(f'<span size="x-large">{GLib.markup_escape_text(text)}</span>')
@@ -236,6 +309,7 @@ class Kiosk(Gtk.Application):
         shown = time.clock_gettime(time.CLOCK_BOOTTIME)
         # test/boot_time.py looks for this line.
         print(f"exam page shown {shown:.3f} s after Linux started", file=sys.stderr, flush=True)
+        tell_system("check-hardware")
         if self.config.get("SHOW_BOOT_TIME") == "yes":
             self.show_boot_times(*boot_times(shown))
         return GLib.SOURCE_REMOVE
@@ -257,6 +331,8 @@ class Kiosk(Gtk.Application):
                                  WebKit.PolicyError.FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE)):
             return True
         print(f"load failed: {uri}: {error.message}", file=sys.stderr, flush=True)
+        # The laptop's Wi-Fi may be the reason, so do not wait for the page.
+        tell_system("check-hardware")
         self.retry(uri, "Waiting for the exam server.\n"
                         "Check the network cable or Wi-Fi. This page keeps trying.")
         return True
@@ -284,4 +360,6 @@ class Kiosk(Gtk.Application):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--hardware-notice"]:
+        sys.exit(HardwareNotice(read_text(HARDWARE_PROBLEMS)).run(None))
     sys.exit(Kiosk(read_config(CONFIG)).run(None))

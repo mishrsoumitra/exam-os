@@ -19,6 +19,14 @@ network-manager
 wpasupplicant
 wireless-regdb
 iproute2
+# Sound
+alsa-utils
+alsa-ucm-conf
+firmware-sof-signed
+pipewire
+pipewire-pulse
+pipewire-alsa
+wireplumber
 # Display and browser
 cage
 libgl1-mesa-dri

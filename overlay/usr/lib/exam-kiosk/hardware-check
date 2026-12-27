@@ -1,0 +1,354 @@
+#!/usr/bin/python3 -I
+"""Tests the laptop's display, Wi-Fi, Bluetooth, camera, microphone and speakers.
+
+exam-hardware.service runs this as root once the exam page is on screen. Each
+device is really used, not only looked for. Problems go to /run/exam/hardware.txt,
+one line each, which the exam screen shows. The file is empty if all is well. The
+journal has a line for every device.
+
+It needs only Python, the kernel's /sys and /proc, and aplay and arecord.
+"""
+import concurrent.futures
+import errno
+import fcntl
+import mmap
+import os
+import pathlib
+import re
+import select
+import socket
+import struct
+import subprocess
+import sys
+import time
+
+SYS = pathlib.Path("/sys")
+PROC = pathlib.Path("/proc")
+CONFIG = pathlib.Path("/run/exam/exam.conf")
+RESULT = pathlib.Path("/run/exam/hardware.txt")
+WIFI_PROFILE = pathlib.Path("/run/NetworkManager/system-connections/exam-wifi.nmconnection")
+# Drivers can take several seconds to load their firmware, and Wi-Fi to connect.
+# A device is only reported once it has had this long.
+PATIENCE_SECONDS = 20
+EXAM_USER = 1000
+
+OK, MISSING, FAILED, OFF, NOT_JOINED, UNSUPPORTED = "ok", "missing", "failed", "off", "not joined", "unsupported"
+RESTART = "Restart the laptop once. If this message comes back, use a spare laptop."
+ADVICE = {
+    ("display", FAILED): "the graphics driver did not start, so the screen may be slow or blurred. " + RESTART,
+    ("wifi", MISSING): "no Wi-Fi adapter was found in this laptop. Use a network cable or a spare laptop.",
+    ("wifi", OFF): "it is switched off. Turn it on with the Wi-Fi or airplane mode key or switch.",
+    ("wifi", NOT_JOINED): "it works, but has not joined the exam network. Move closer to the access point, "
+                          "or ask the invigilator to check the network.",
+    ("bluetooth", MISSING): "no Bluetooth adapter was found in this laptop. Use a spare laptop.",
+    ("bluetooth", OFF): "it is switched off. Turn it on with the Bluetooth or airplane mode key or switch.",
+    ("bluetooth", UNSUPPORTED): "this adapter is too old (no Bluetooth Low Energy). Use a spare laptop.",
+    ("camera", MISSING): "no camera was found. Turn on the camera switch or key if the laptop has one, "
+                         "then restart it. If that does not help, use a spare laptop.",
+    ("camera", UNSUPPORTED): "this laptop has a type of camera that the exam system cannot use. "
+                             "Use a spare laptop.",
+    ("microphone", MISSING): "no microphone was found. Use a spare laptop.",
+    ("speakers", MISSING): "no speakers were found. Use a spare laptop.",
+}
+NAMES = {"display": "Display", "wifi": "Wi-Fi", "bluetooth": "Bluetooth", "camera": "Camera",
+         "microphone": "Microphone", "speakers": "Speakers"}
+
+
+def advice(item, status):
+    text = ADVICE.get((item, status), "it was found, but it does not work. " + RESTART)
+    return f"{NAMES[item]}: {text}"
+
+
+def read(path):
+    try:
+        return pathlib.Path(path).read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return ""
+
+
+def driver(device):
+    link = pathlib.Path(device, "driver")
+    return os.path.basename(os.readlink(link)) if link.is_symlink() else ""
+
+
+def pci(*classes, vendor=""):
+    """PCI devices whose class starts with one of `classes`, such as "0280"."""
+    return [device for device in sorted(SYS.glob("bus/pci/devices/*"))
+            if read(device / "class")[2:].startswith(classes) and read(device / "vendor").startswith(vendor)]
+
+
+def usb(kind):
+    """USB functions by class, subclass and protocol, such as "e00101" or "0e"."""
+    return [part for part in sorted(SYS.glob("bus/usb/devices/*:*"))
+            if "".join(read(part / f"bInterface{name}") for name in ("Class", "SubClass", "Protocol")).startswith(kind)]
+
+
+def why(devices):
+    return "; ".join(f"{device.name} driver {driver(device) or 'none'}" for device in devices)
+
+
+def switched_off(kind):
+    """Undoes a software block. True if a key or switch on the laptop blocks it."""
+    blocked = False
+    for switch in SYS.glob("class/rfkill/rfkill*"):
+        if read(switch / "type") == kind:
+            blocked |= read(switch / "hard") == "1"
+            if read(switch / "soft") == "1":
+                try:
+                    (switch / "soft").write_text("0")
+                except OSError as error:
+                    print(f"could not switch on {kind}: {error}", flush=True)
+    return blocked
+
+
+def check_display():
+    # The firmware's plain framebuffer still shows a picture, but slowly and
+    # often in the wrong size. It means that the graphics driver did not load.
+    drivers = []
+    for connector in sorted(SYS.glob("class/drm/card*-*")):
+        if read(connector / "status") == "connected":
+            drivers.append(driver(SYS / "class/drm" / connector.name.split("-")[0] / "device"))
+    good = [name for name in drivers if name and not name.endswith("-framebuffer")]
+    if good:
+        return OK, f"driver {good[0]}"
+    return FAILED, f"no screen on a real graphics driver, {why(pci('03')) or 'no graphics card'}"
+
+
+def check_wifi():
+    adapters = [path.parent for path in SYS.glob("class/net/*/phy80211")]
+    if not adapters:
+        cards = pci("0280")
+        return (FAILED, f"no network interface, {why(cards)}") if cards else (MISSING, "no adapter")
+    up = [path for path in adapters if int(read(path / "flags") or "0", 16) & 1]
+    if not up:
+        return FAILED, f"{adapters[0].name} cannot be switched on"
+    if WIFI_PROFILE.exists() and not any(read(path / "operstate") == "up" for path in up):
+        # A laptop that is online by cable does not need the exam Wi-Fi.
+        if not any(line.split()[1:2] == ["00000000"] for line in read(PROC / "net/route").splitlines()):
+            return NOT_JOINED, f"{up[0].name} is on"
+    return OK, f"{up[0].name}, driver {driver(up[0] / 'device')}"
+
+
+# From the kernel's include/net/bluetooth/hci_sock.h
+HCIDEVUP, HCIDEVDOWN, HCIGETDEVINFO = 0x400448C9, 0x400448CA, 0x800448D3
+
+
+def try_bluetooth(number):
+    """Switches the adapter on, which loads its firmware, and off again.
+
+    Nothing in this image can pair or connect, and an adapter that is off cannot
+    be used by the exam account either.
+    """
+    with socket.socket(socket.AF_BLUETOOTH, socket.SOCK_RAW, socket.BTPROTO_HCI) as control:
+        started = True
+        try:
+            fcntl.ioctl(control, HCIDEVUP, number)
+        except OSError as error:
+            if error.errno != errno.EALREADY:
+                return FAILED, f"hci{number}: {error.strerror}"
+            started = False
+        info = bytearray(256)
+        struct.pack_into("H", info, 0, number)
+        fcntl.ioctl(control, HCIGETDEVINFO, info)
+        if started:
+            fcntl.ioctl(control, HCIDEVDOWN, number)
+    if not any(info[10:16]):
+        return FAILED, f"hci{number} has no address"
+    if not info[21 + 4] & 0x40:
+        return UNSUPPORTED, f"hci{number} has no Low Energy mode"
+    return OK, f"hci{number} with Low Energy"
+
+
+def check_bluetooth():
+    adapters = [int(path.name[3:]) for path in SYS.glob("class/bluetooth/hci*") if path.name[3:].isdigit()]
+    if not adapters:
+        parts = usb("e00101") + pci("0d11")
+        return (FAILED, why(parts)) if parts else (MISSING, "no adapter")
+    return best(try_bluetooth(number) for number in sorted(adapters))
+
+
+def best(results):
+    """The first result that is OK, or else the first one."""
+    results = list(results)
+    return next((result for result in results if result[0] == OK), results[0])
+
+
+# From the kernel's include/uapi/linux/videodev2.h, for 64-bit PCs
+QUERYCAP, REQBUFS, QUERYBUF = 0x80685600, 0xC0145608, 0xC0585609
+QBUF, DQBUF, STREAMON = 0xC058560F, 0xC0585611, 0x40045612
+CAPTURE, MMAP, BUFFER_ERROR = 1, 1, 0x40
+
+
+def is_camera(path):
+    with open(path, "rb", buffering=0) as device:
+        info = bytearray(104)
+        fcntl.ioctl(device, QUERYCAP, info)
+    abilities = struct.unpack_from("I", info, 88)[0]
+    # Capture and streaming, but not a bare part of an unfinished camera pipeline.
+    return abilities & 0x04000001 == 0x04000001 and not abilities & 0x20000000
+
+
+def take_picture(path, seconds=6):
+    """Runs as the exam account. Returns how many bytes the picture has."""
+    with open(path, "r+b", buffering=0) as device:
+        request = bytearray(struct.pack("5I", 2, CAPTURE, MMAP, 0, 0))
+        fcntl.ioctl(device, REQBUFS, request)
+        maps = []
+        for index in range(struct.unpack_from("I", request)[0]):
+            buffer = bytearray(88)
+            struct.pack_into("2I", buffer, 0, index, CAPTURE)
+            struct.pack_into("I", buffer, 60, MMAP)
+            fcntl.ioctl(device, QUERYBUF, buffer)
+            offset, length = struct.unpack_from("I", buffer, 64)[0], struct.unpack_from("I", buffer, 72)[0]
+            maps.append(mmap.mmap(device.fileno(), length, offset=offset))
+            fcntl.ioctl(device, QBUF, buffer)
+        fcntl.ioctl(device, STREAMON, struct.pack("i", CAPTURE))
+        end = time.monotonic() + seconds
+        while select.select([device], [], [], max(0, end - time.monotonic()))[0]:
+            buffer = bytearray(88)
+            struct.pack_into("2I", buffer, 0, 0, CAPTURE)
+            struct.pack_into("I", buffer, 60, MMAP)
+            fcntl.ioctl(device, DQBUF, buffer)
+            size, flags = struct.unpack_from("2I", buffer, 8)
+            # The first pictures after switching on can be damaged.
+            if size and not flags & BUFFER_ERROR:
+                return size
+            fcntl.ioctl(device, QBUF, buffer)
+    raise TimeoutError("no picture")
+
+
+def as_exam_user(*command):
+    """Runs a test with the exam account's rights, because the apps have only those."""
+    try:
+        done = subprocess.run(command, user=EXAM_USER, group=EXAM_USER, extra_groups=[], timeout=10, check=False,
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except subprocess.TimeoutExpired:
+        return False, b"", "no answer"
+    problem = done.stderr.decode(errors="replace").strip().split("\n")[-1]
+    # An exam or proctor app that is already using a device proves that it works.
+    if done.returncode and "resource busy" in problem.lower():
+        return True, b"", "in use"
+    return done.returncode == 0, done.stdout, problem
+
+
+def try_camera(name):
+    good, output, problem = as_exam_user(sys.executable, "-I", os.path.abspath(__file__), "--picture", f"/dev/{name}")
+    return OK if good else FAILED, f"{name}: {output.decode().strip() or problem}"
+
+
+def check_camera():
+    cameras = []
+    for path in sorted(SYS.glob("class/video4linux/video*")):
+        try:
+            if is_camera(f"/dev/{path.name}"):
+                cameras.append(path.name)
+        except OSError as error:
+            print(f"{path.name}: {error}", flush=True)
+    if cameras:
+        return best(try_camera(name) for name in cameras)
+    if parts := usb("0e"):
+        return FAILED, why(parts)
+    if parts := pci("0480", vendor="0x8086"):
+        return UNSUPPORTED, f"camera behind an Intel image processor, {why(parts)}"
+    return MISSING, "no camera"
+
+
+def sound_devices(direction):
+    """ALSA devices of the laptop itself, such as "0,0". `direction` is "p" or "c"."""
+    found = []
+    for path in SYS.glob(f"class/sound/pcmC*D*{direction}"):
+        card, device = re.fullmatch(r"pcmC(\d+)D(\d+)[pc]", path.name).groups()
+        # These are sockets for a screen or television, not speakers.
+        if not re.search(r"^id: .*(HDMI|DisplayPort)", read(PROC / f"asound/card{card}/pcm{device}{direction}/info"), re.M):
+            found.append((int(card), int(device)))
+    return [f"{card},{device}" for card, device in sorted(found)]
+
+
+def no_sound():
+    screens = {device.name.rpartition(".")[0] for device in pci("03")}
+    parts = [device for device in pci("0401", "0403") + pci("0480", vendor="0x1022")
+             if device.name.rpartition(".")[0] not in screens]
+    return (FAILED, why(parts)) if parts else (MISSING, "no sound card")
+
+
+SOUND = ("-q", "-t", "raw", "-f", "S16_LE", "-r", "48000", "-c", "2", "-d", "1")
+
+
+def try_microphone(device):
+    good, sound, problem = as_exam_user("arecord", "-D", f"plughw:{device}", *SOUND)
+    if good and problem != "in use" and not sound:
+        return FAILED, f"{device}: recorded nothing"
+    # Not reported as a fault: some microphones send exact silence in a quiet room.
+    return OK if good else FAILED, f"{device}: {problem or ('recorded sound' if any(sound) else 'recorded only silence')}"
+
+
+def try_speakers(device):
+    # Silence, because a hall full of laptops should not beep.
+    good, _, problem = as_exam_user("aplay", "-D", f"plughw:{device}", *SOUND, "/dev/zero")
+    return OK if good else FAILED, f"{device}: {problem or 'accepts sound'}"
+
+
+def check_microphone():
+    devices = sound_devices("c")
+    return best(map(try_microphone, devices)) if devices else no_sound()
+
+
+def check_speakers():
+    devices = sound_devices("p")
+    return best(map(try_speakers, devices)) if devices else no_sound()
+
+
+CHECKS = {"display": check_display, "wifi": check_wifi, "bluetooth": check_bluetooth, "camera": check_camera,
+          "microphone": check_microphone, "speakers": check_speakers}
+
+
+SWITCHES = {"wifi": "wlan", "bluetooth": "bluetooth"}
+
+
+def patiently(item, deadline):
+    """Repeats a check until it is OK or time is up, because drivers load late."""
+    while True:
+        try:
+            status, detail = CHECKS[item]()
+            # Asked only now, because some laptops wrongly report a switch as off.
+            if status in (MISSING, FAILED) and item in SWITCHES and switched_off(SWITCHES[item]):
+                status, detail = OFF, "blocked by a switch"
+        except Exception as error:  # noqa: BLE001 - one broken check must not hide the others
+            status, detail = FAILED, f"the check itself failed: {error!r}"
+        if status == OK or time.monotonic() >= deadline:
+            print(f"hardware {item}: {status} ({detail})", flush=True)
+            return status
+        time.sleep(1)
+
+
+def wanted_items(config):
+    match = re.search(r"^CHECK_HARDWARE=(.*)$", config, re.M)
+    names = [name.strip() for name in match[1].split(",")] if match else list(CHECKS)
+    for name in names:
+        if name and name not in CHECKS:
+            print(f"ignored unknown name in CHECK_HARDWARE: {name}", flush=True)
+    return [name for name in CHECKS if name in names]
+
+
+def main():
+    print(f"hardware check started {time.clock_gettime(time.CLOCK_BOOTTIME):.3f} s after Linux started", flush=True)
+    items = wanted_items(read(CONFIG))
+    deadline = time.monotonic() + PATIENCE_SECONDS
+    with concurrent.futures.ThreadPoolExecutor(len(CHECKS)) as pool:
+        results = list(pool.map(lambda item: patiently(item, deadline), items))
+    problems = [advice(item, status) for item, status in zip(items, results) if status != OK]
+    unfinished = RESULT.with_suffix(".new")
+    unfinished.write_text("".join(line + "\n" for line in problems), encoding="utf-8")
+    unfinished.chmod(0o644)
+    unfinished.rename(RESULT)
+    print(f"hardware check finished with {len(problems)} problem(s)", flush=True)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["--picture"]:
+        try:
+            print(f"took a picture, {take_picture(sys.argv[2])} bytes")
+        except OSError as failure:
+            sys.exit(str(failure))
+    else:
+        main()
