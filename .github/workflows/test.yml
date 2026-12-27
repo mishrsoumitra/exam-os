@@ -24,7 +24,7 @@ jobs:
           persist-credentials: false
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck
       - run: shellcheck build.sh customize.sh test/guest-checks.sh overlay/usr/lib/exam-kiosk/{apply-config,start-session,run-apps}
-      - run: python3 -m unittest -v test/unit_test.py
+      - run: python3 -m unittest discover -v -s test -p unit_test.py
 
   image:
     name: Build, boot time and lockdown

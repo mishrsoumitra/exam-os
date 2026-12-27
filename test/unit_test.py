@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fast tests that need no image. Run: python3 -m unittest -v test/unit_test.py"""
+"""Fast tests that need no image. Run: python3 -m unittest discover -v -s test -p unit_test.py"""
 import csv
 import importlib.machinery
 import importlib.util

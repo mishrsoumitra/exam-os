@@ -63,7 +63,7 @@ To run them on a Linux PC with `/dev/kvm`:
 
 ```
 sudo apt install qemu-system-x86 ovmf dosfstools
-python3 -m unittest -v test/unit_test.py
+python3 -m unittest discover -v -s test -p unit_test.py
 sudo OUT_DIR=/tmp/exam-test EXAM_CONF=test/exam.conf ./build.sh iso
 python3 test/boot_time.py /tmp/exam-test/exam-os.iso /tmp/results/boot
 python3 test/lockdown_test.py /tmp/exam-test/exam-os.iso /tmp/results/lockdown
