@@ -1,4 +1,9 @@
 /build/
 /out/
+/results/
 __pycache__/
 *.iso
+# Real exam settings and exam apps are private. This repository is public.
+/exam.conf
+/apps/*.deb
+/apps/*.launch

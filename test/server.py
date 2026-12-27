@@ -35,8 +35,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
+        received = time.time()
         data = self.rfile.read(int(self.headers["Content-Length"]))
-        (work / self.path.strip("/").replace("/", "_")).write_bytes(data)
+        name = self.path.strip("/").replace("/", "_")
+        (work / name).write_bytes(data)
+        (work / f"{name}.received").write_text(str(received))
         self.log(f"saved {self.path}")
         self.send_response(200)
         self.end_headers()
@@ -56,9 +59,8 @@ def answer_dns(port):
         server.sendto(reply, client)
 
 
-port = int(sys.argv[2])
-threading.Thread(target=answer_dns, args=(port + 2000,), daemon=True).start()
+threading.Thread(target=answer_dns, args=(10000,), daemon=True).start()
 # A second, open port that the exam user must not be able to reach.
-threading.Thread(target=http.server.ThreadingHTTPServer(("0.0.0.0", port + 1000), Handler).serve_forever,
+threading.Thread(target=http.server.ThreadingHTTPServer(("0.0.0.0", 9000), Handler).serve_forever,
                  daemon=True).start()
-http.server.ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()
+http.server.ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()

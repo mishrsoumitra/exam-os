@@ -28,6 +28,7 @@ s=$snapshot
 SOURCE_DATE_EPOCH=$(date -u -d "${s:0:4}-${s:4:2}-${s:6:2} ${s:9:2}:${s:11:2}:${s:13:2}" +%s)
 export SOURCE_DATE_EPOCH
 mkdir -p "$build" "$out"
+[[ -r $conf ]] || die "no settings file: copy exam.example.conf to exam.conf and edit it"
 
 build_rootfs() {
   rm -rf "${build:?}/bootfiles"

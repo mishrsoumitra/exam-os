@@ -44,6 +44,8 @@ fi
 proctor=
 [[ -n $PROCTOR_APP && -z $EXAM_ERROR ]] && proctor=$here/apps/$PROCTOR_APP
 
+[[ -n $EXAM_ERROR ]] && echo "exam not opened: $EXAM_ERROR" >&2
+
 # Without a 3D driver, plain 2D drawing is lighter than emulating a 3D card.
 render_nodes=(/dev/dri/renderD*)
 if ((${#render_nodes[@]} == 0)); then

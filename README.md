@@ -12,6 +12,7 @@ You need an x86-64 Ubuntu 24.04 or newer machine, about 10 GB free, and 5 to 10 
 
 ```
 sudo apt install mmdebstrap squashfs-tools xorriso mtools sbsigntool ubuntu-keyring
+cp exam.example.conf exam.conf    # then edit exam.conf
 sudo ./build.sh
 ```
 
@@ -20,6 +21,8 @@ The result is `out/exam-os.iso` (about 1.2 GB). After changing only `exam.conf`,
 Every package comes from a dated copy of the Ubuntu archive (`snapshot` in `build.sh`), so the same scripts give the same image. Move that date forward before each exam season to pick up security fixes, then test again.
 
 ## Settings
+
+**This repository is public.** Git ignores `exam.conf`, the ISO, and app files in `apps/`. Never commit a real address, hostname or Wi-Fi password.
 
 Everything is preset in `exam.conf`: the exam address, allowed hosts, exam and proctor app, Wi-Fi, keyboard layout, zoom, and whether virtual machines are refused. **`EXAM_URL` is a placeholder (`https://example.com/`). Set it before use.**
 
@@ -45,45 +48,42 @@ The proctor app is started again within a few seconds if it stops. The exam does
 
 An app can start before the network is up, so it must retry its first connection. If it closes or crashes it is started again after a second. It must not ask for full screen before its window first appears, because that crashes the display program (`cage` 0.2.1). It fills the screen anyway. The student account can only reach web ports (80, 443, and the port in `EXAM_URL`) on allowed hosts. An app that uses other ports, such as video calls, needs a change in `overlay/etc/nftables.conf`.
 
-## Test it
+## Tests
+
+Every pull request runs all of these on GitHub:
+
+| Test | What makes it fail |
+|---|---|
+| **Boots fast** (critical), `test/boot_time.py` | Any of 3 starts takes more than 5 seconds |
+| Lockdown, `test/lockdown_test.py`, with Secure Boot and with old-style BIOS | Any escape works: 20 shortcuts, leaving the exam site, internal disk, unlisted hosts, admin rights, login prompts |
+| Virtual machine refusal | The image opens the exam in a virtual machine |
+| Unit tests, `test/unit_test.py` | Settings, page rules, proctor restart or shipped defaults change behaviour |
+
+To run them on a Linux PC with `/dev/kvm`:
 
 ```
 sudo apt install qemu-system-x86 ovmf dosfstools
-mkdir -p /tmp/t && sudo BUILD_DIR=$PWD/build OUT_DIR=/tmp/t EXAM_CONF=$PWD/test/exam.conf ./build.sh iso
-python3 test/boot-test.py /tmp/t/exam-os.iso /tmp/result          # UEFI with Secure Boot
-python3 test/boot-test.py /tmp/t/exam-os.iso /tmp/result2 --bios  # old-style BIOS
+python3 -m unittest -v test/unit_test.py
+sudo OUT_DIR=/tmp/exam-test EXAM_CONF=test/exam.conf ./build.sh iso
+python3 test/boot_time.py /tmp/exam-test/exam-os.iso /tmp/results/boot
+python3 test/lockdown_test.py /tmp/exam-test/exam-os.iso /tmp/results/lockdown
 ```
 
-Results on 27 December 2026 in QEMU 8.2, with software emulation (no KVM):
+### What the 5 seconds cover
 
-| Check | Result |
-|---|---|
-| Starts with UEFI and Secure Boot on; kernel lockdown active | Pass |
-| Starts with old-style BIOS | Pass |
-| Two builds from scratch give the same ISO, byte for byte (checked on the first version) | Pass |
-| Page cannot leave the exam host (other host, local file, data page, pop-up) | Pass |
-| 20 shortcuts (Ctrl+Alt+F2, Alt+F4, Alt+Tab, Ctrl+Alt+Del, F12 and so on) leave the exam on screen and usable | Pass |
-| Internal disk is not mounted, and the student account cannot mount or read it | Pass |
-| Student account cannot reach an open non-web port that root can reach | Pass |
-| Student account cannot reach a host that is not listed, by name or by address, while root can | Pass |
-| Student account can reach a listed host, and cannot use the unfiltered resolver or change the firewall | Pass |
-| A stand-in proctor app runs beside the exam and is restarted each time it stops | Pass |
-| Boot menu editor asks for a login that does not exist (checked on the first version) | Pass |
-| Image refuses to open the exam in a virtual machine | Pass |
-| A stand-in `.deb` app opens full screen from the `apps` folder (checked on the first version) | Pass |
-| Real laptop, real USB stick, Wi-Fi, 3D graphics, touchscreen, sound, real exam site | **Not tested** |
+The clock starts when the PC's firmware hands over to our boot loader, and stops when the exam page has been drawn. The firmware's own time comes before that. It is shown, but not counted, because nothing on the stick can change it. The page comes from a server on the test computer, so internet delay is not included.
 
-The virtual machine test page needs `BLOCK_VM=no`, which `test/exam.conf` sets. The start-up time inside the emulator was 64 to 86 seconds, and it varied with how busy the test computer was.
+A pass in a virtual machine does not prove a real laptop with a real stick. Time those too:
+
+1. Set `SHOW_BOOT_TIME=yes` in `exam.conf`, run `sudo ./build.sh iso`, and start a laptop from the stick with a network cable or the preset Wi-Fi.
+2. The times appear at the bottom of the exam page.
+3. Add a line with them to `test/real-laptops.csv`. The unit tests fail if any recorded laptop is over 5 seconds, and warn while the file is empty.
+
+Some PCs do not report their firmware and boot loader times. Time those with a stopwatch.
 
 ## Start-up time
 
-Five seconds from power on is not a safe promise on students' own laptops and sticks:
-
-- The PC's own firmware runs first, often for several seconds, and nothing on the stick can shorten it.
-- About 205 MB is read from the stick before the exam page shows. By arithmetic alone that is about 2 seconds at 100 MB/s and about 7 seconds at 30 MB/s, which is typical of a USB 2 stick.
-- Joining Wi-Fi and loading the exam page come on top.
-
-Real numbers need a real laptop and a few real sticks. The virtual machine used here emulates the processor in software, so its times say nothing about a laptop. They are only useful for comparing one version with the next.
+About 205 MB is read from the stick before the exam page shows. By arithmetic alone that is about 2 seconds at 100 MB/s and about 7 seconds at 30 MB/s, which is typical of a USB 2 stick. So a slow stick cannot meet the 5 second limit, whatever the laptop. Joining Wi-Fi comes on top.
 
 `usb-storage.delay_use=100ms` in `grub.cfg` shortens a 1 second wait that Linux normally adds for USB sticks. Some slow sticks may need the full second. If a stick fails to start, remove that setting and rebuild.
 

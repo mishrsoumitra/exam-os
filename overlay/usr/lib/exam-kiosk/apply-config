@@ -1,26 +1,28 @@
 #!/bin/bash
 # Reads exam.conf from the boot medium as data. It is never executed.
+# The tests set EXAM_ROOT to write somewhere other than /run.
 set -euo pipefail
 
+run=${EXAM_ROOT:-}/run
 src=${1:-/run/initramfs/live/exam.conf}
 declare -A cfg=([EXAM_APP]=browser [PROCTOR_APP]="" [EXAM_URL]="" [ALLOWED_HOSTS]="" [WIFI_SSID]="" [WIFI_PASSWORD]=""
-                [KEYBOARD_LAYOUT]=us [ZOOM]=auto [BLOCK_VM]=yes)
+                [KEYBOARD_LAYOUT]=us [ZOOM]=auto [BLOCK_VM]=yes [SHOW_BOOT_TIME]=no)
 if [[ -r $src ]]; then
   while IFS= read -r line || [[ -n $line ]]; do
     line=${line%$'\r'}
     [[ $line == \#* || $line != *=* ]] && continue
     key=${line%%=*}
     case $key in
-      EXAM_APP|PROCTOR_APP|EXAM_URL|ALLOWED_HOSTS|WIFI_SSID|WIFI_PASSWORD|KEYBOARD_LAYOUT|ZOOM|BLOCK_VM)
+      EXAM_APP|PROCTOR_APP|EXAM_URL|ALLOWED_HOSTS|WIFI_SSID|WIFI_PASSWORD|KEYBOARD_LAYOUT|ZOOM|BLOCK_VM|SHOW_BOOT_TIME)
         cfg[$key]=${line#*=} ;;
     esac
   done < "$src"
 fi
 
-install -d -m 0755 /run/exam
-for key in EXAM_URL ALLOWED_HOSTS ZOOM; do
+install -d -m 0755 "$run/exam"
+for key in EXAM_URL ALLOWED_HOSTS ZOOM SHOW_BOOT_TIME; do
   printf '%s=%s\n' "$key" "${cfg[$key]}"
-done > /run/exam/exam.conf
+done > "$run/exam/exam.conf"
 
 layout=${cfg[KEYBOARD_LAYOUT]}
 [[ $layout =~ ^[a-z,]+$ ]] || layout=us
@@ -31,7 +33,7 @@ proctor=${cfg[PROCTOR_APP]}
 block_vm=yes
 [[ ${cfg[BLOCK_VM]} == no ]] && block_vm=no
 printf 'XKB_DEFAULT_LAYOUT=%s\nEXAM_APP=%s\nPROCTOR_APP=%s\nBLOCK_VM=%s\n' \
-  "$layout" "$app" "$proctor" "$block_vm" > /run/exam/env
+  "$layout" "$app" "$proctor" "$block_vm" > "$run/exam/env"
 
 if [[ ${cfg[EXAM_URL]} =~ ^https?://[^/]*:([0-9]{1,5})(/|$) ]]; then
   nft add element inet exam webports "{ ${BASH_REMATCH[1]} }" || true
@@ -60,10 +62,10 @@ url_host=${url_host%:*}
       echo "ignored invalid host: $host" >&2
     fi
   done
-} > /run/exam/dnsmasq.conf
+} > "$run/exam/dnsmasq.conf"
 
 if [[ -n ${cfg[WIFI_SSID]} ]]; then
-  dir=/run/NetworkManager/system-connections
+  dir=$run/NetworkManager/system-connections
   install -d -m 0700 "$dir"
   # The byte form of an SSID needs no escaping in a NetworkManager keyfile.
   ssid=$(printf '%s' "${cfg[WIFI_SSID]}" | od -An -v -tu1 | tr -s ' \n' ';')
