@@ -25,12 +25,12 @@ if [[ $exam != */kiosk ]]; then
   (
     # Apps cannot be expected to say when they are ready, so give them a while.
     sleep 10
-    : > "$XDG_RUNTIME_DIR/check-hardware"
+    : > /run/exam-session/check-hardware
     until [[ -e /run/exam/hardware.txt ]]; do
       sleep 1
       kill -0 $$ 2>/dev/null || exit
     done
-    [[ -s /run/exam/hardware.txt && ! -e $XDG_RUNTIME_DIR/hardware-message-closed ]] &&
+    [[ -s /run/exam/hardware.txt && ! -e /run/exam-session/hardware-message-closed ]] &&
       exec "${0%/*}/kiosk" --hardware-notice
   ) &
 fi

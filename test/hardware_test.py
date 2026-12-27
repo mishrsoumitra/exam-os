@@ -66,6 +66,8 @@ with Machine(args.iso, args.work, checks="hardware-checks.sh", prepare=prepare,
         started = re.search(r"hardware check started ([\d.]+) s", journal)
         if expect("page and check report their times", shown and started):
             print(f"page shown at {shown[1]} s, check started at {started[1]} s")
+            expect("the check starts soon after the page or app",
+                   float(started[1]) - float(shown[1]) < (10 if have_kvm() else 25))
             # With an app, the check starts a fixed time after the app does.
             if args.scenario != "app":
                 expect("the check starts only after the exam page is shown", float(started[1]) >= float(shown[1]))

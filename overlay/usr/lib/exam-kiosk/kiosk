@@ -21,6 +21,7 @@ RETRY_SECONDS = 3
 NETWORK_WAIT_SECONDS = 10
 FIRMWARE_TIMES = "/sys/firmware/acpi/fpdt/boot"
 HARDWARE_PROBLEMS = "/run/exam/hardware.txt"
+SESSION = "/run/exam-session"
 
 
 def read_config(path):
@@ -118,8 +119,8 @@ def network_ready(routes="/proc/net/route", resolver="/run/systemd/resolve/resol
 
 def tell_system(name):
     """Leaves a mark for this session. exam-hardware.path waits for "check-hardware"."""
-    with contextlib.suppress(OSError, KeyError):
-        open(os.path.join(os.environ["XDG_RUNTIME_DIR"], name), "w", encoding="utf-8").close()
+    with contextlib.suppress(OSError):
+        open(os.path.join(SESSION, name), "w", encoding="utf-8").close()
 
 
 def hardware_problems(path=HARDWARE_PROBLEMS):
@@ -127,7 +128,7 @@ def hardware_problems(path=HARDWARE_PROBLEMS):
     the student has already closed the message."""
     if not os.path.exists(path):
         return None
-    if os.path.exists(os.path.join(os.environ.get("XDG_RUNTIME_DIR", ""), "hardware-message-closed")):
+    if os.path.exists(os.path.join(SESSION, "hardware-message-closed")):
         return ""
     return read_text(path)
 
