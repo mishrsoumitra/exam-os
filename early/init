@@ -83,7 +83,9 @@ mount -t overlay -o "lowerdir=$live/system,upperdir=$live/changes/upper,workdir=
 # image. Then unpack the browser's files on all processor cores.
 (
   dd if="$live/live/LiveOS/squashfs.img" bs=1M count="$(cat "$live/live/LiveOS/start-size")"
+  echo 'exam-init: start-up files read' > /dev/kmsg
   cd "$live/system" && xargs -P 4 -n 6 cat < usr/lib/exam-kiosk/preload
+  echo 'exam-init: browser unpacked' > /dev/kmsg
 ) > /dev/null 2>&1 &
 
 echo 'exam-init: starting the system'
