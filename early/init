@@ -83,18 +83,8 @@ mkdir "$live/changes/upper" "$live/changes/work"
 mount -t overlay -o "lowerdir=$live/system,upperdir=$live/changes/upper,workdir=$live/changes/work" exam /new ||
   fail 'The exam system could not be started.'
 
-# In the background, read everything the start needs in one sweep, which is the
-# fastest way to read a stick. build.sh put those files first in the system
-# image. Then unpack the browser's files on all processor cores.
-(
-  dd if="$live/live/LiveOS/squashfs.img" bs=1M count="$(cat "$live/live/LiveOS/start-size")"
-  echo 'exam-init: start-up files read' > /dev/kmsg
-  cd "$live/system" && xargs -P 4 -n 6 cat < usr/lib/exam-kiosk/preload
-  echo 'exam-init: browser unpacked' > /dev/kmsg
-) > /dev/null 2>&1 &
-
 echo 'exam-init: starting the system'
 for dir in dev proc sys run; do
   mount -o move "/$dir" "/new/$dir"
 done
-exec switch_root /new /sbin/init
+exec switch_root /new /usr/lib/exam-kiosk/first

@@ -39,8 +39,8 @@ systemctl --root="$root" mask ldconfig.service systemd-journal-catalog-update.se
 find "$root/etc/apparmor.d" -maxdepth 1 -type f ! -name bwrap-userns-restrict -delete
 
 # Files that every start needs. "startup" lists all of them; build.sh puts them
-# first in the system image. "preload" lists those of the browser, which the
-# early start step also unpacks ahead of time. Both are in the order of use.
+# first in the system image. "preload" lists those of the browser, which "first"
+# also unpacks ahead of time. Both are in the order of use.
 chroot "$root" /bin/bash -euo pipefail << 'EOF'
 shopt -s nullglob
 lib=/usr/lib/x86_64-linux-gnu

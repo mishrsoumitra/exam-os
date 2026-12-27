@@ -61,8 +61,8 @@ build_rootfs() {
 pack_rootfs() {
   # Same file times in every build. Older ones stay: Python checks them.
   find "$build/rootfs" -newermt "@$SOURCE_DATE_EPOCH" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
-  # Files needed at every start go first, in the order of use. The early start
-  # step reads that part, "start-size" megabytes, in one go.
+  # Files needed at every start go first, in the order of use. "first"
+  # reads that part, "start-size" megabytes, in one go.
   local squash=(-noappend -comp zstd -Xcompression-level 19 -b 256K -quiet -no-progress)
   awk '{ gsub(/[ \\]/, "\\\\&"); print $0, 32767 - NR }' "$build/bootfiles/startup" > "$build/sort"
   mksquashfs "$build/rootfs" "$build/squashfs.img" "${squash[@]}" -sort "$build/sort"
