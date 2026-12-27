@@ -383,10 +383,10 @@ class Hardware(unittest.TestCase):
         self.assertEqual(self.status("bluetooth"), "ok")
         self.assertEqual(calls[-1], hardware.HCIDEVDOWN)
 
-    def test_bluetooth_that_was_on_stays_on(self):
+    def test_bluetooth_that_was_on_is_switched_off_too(self):
         calls = self.adapter(up_error=errno.EALREADY)
         self.assertEqual(self.status("bluetooth"), "ok")
-        self.assertNotIn(hardware.HCIDEVDOWN, calls)
+        self.assertEqual(calls[-1], hardware.HCIDEVDOWN)
 
     def test_bluetooth_does_not_answer(self):
         self.adapter(up_error=errno.ETIMEDOUT)

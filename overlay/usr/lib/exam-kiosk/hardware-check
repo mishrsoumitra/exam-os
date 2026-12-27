@@ -140,18 +140,17 @@ def try_bluetooth(number):
     be used by the exam account either.
     """
     with socket.socket(socket.AF_BLUETOOTH, socket.SOCK_RAW, socket.BTPROTO_HCI) as control:
-        started = True
         try:
             fcntl.ioctl(control, HCIDEVUP, number)
         except OSError as error:
             if error.errno != errno.EALREADY:
                 return FAILED, f"hci{number}: {error.strerror}"
-            started = False
         info = bytearray(256)
         struct.pack_into("H", info, 0, number)
         fcntl.ioctl(control, HCIGETDEVINFO, info)
-        if started:
-            fcntl.ioctl(control, HCIDEVDOWN, number)
+        # Also if it was on already. The kernel switches a new adapter on for two
+        # seconds, and the call above cancels the switching off.
+        fcntl.ioctl(control, HCIDEVDOWN, number)
     if not any(info[10:16]):
         return FAILED, f"hci{number} has no address"
     if not info[21 + 4] & 0x40:
