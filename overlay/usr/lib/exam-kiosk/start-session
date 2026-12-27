@@ -1,0 +1,58 @@
+#!/bin/bash
+# Runs as the exam user: picks a drawing method, then starts the exam full screen.
+
+# The firmware framebuffer appears before the real graphics driver and is then
+# taken away. Starting on it can leave a black screen, so when the PC has a
+# graphics card, wait up to 5 seconds for its own driver.
+shopt -s nullglob
+has_gpu() {
+  local class
+  for class in /sys/bus/pci/devices/*/class; do
+    [[ $(<"$class") == 0x03* ]] && return 0
+  done
+  return 1
+}
+real_driver() {
+  local card driver
+  for card in /sys/class/drm/card*/device/driver; do
+    driver=$(readlink "$card")
+    [[ ${driver##*/} == simple-framebuffer || ${driver##*/} == *-framebuffer ]] || return 0
+  done
+  return 1
+}
+if has_gpu; then
+  for ((i = 0; i < 50; i++)); do
+    real_driver && break
+    sleep 0.1
+  done
+fi
+
+here=/usr/lib/exam-kiosk
+program=$here/apps/$EXAM_APP
+[[ $EXAM_APP == browser ]] && program=$here/kiosk
+if [[ $BLOCK_VM == yes ]] && systemd-detect-virt --vm --quiet; then
+  program=$here/kiosk
+  export EXAM_ERROR="This exam cannot be taken inside a virtual machine.
+Start the computer directly from the exam USB stick."
+elif [[ ! -x $program ]]; then
+  program=$here/kiosk
+  export EXAM_ERROR="The exam app \"$EXAM_APP\" is not on this USB stick."
+elif [[ -n $PROCTOR_APP && ! -x $here/apps/$PROCTOR_APP ]]; then
+  program=$here/kiosk
+  export EXAM_ERROR="The proctor app \"$PROCTOR_APP\" is not on this USB stick."
+fi
+proctor=
+[[ -n $PROCTOR_APP && -z $EXAM_ERROR ]] && proctor=$here/apps/$PROCTOR_APP
+
+# Without a 3D driver, plain 2D drawing is lighter than emulating a 3D card.
+render_nodes=(/dev/dri/renderD*)
+if ((${#render_nodes[@]} == 0)); then
+  export WLR_RENDERER=pixman GSK_RENDERER=cairo EXAM_SOFTWARE_RENDERING=1
+fi
+export WLR_RENDERER_ALLOW_SOFTWARE=1
+
+# cage only allows console switching with -s, so it is left out on purpose.
+# setpriv drops the capability a login session is given (the browser's sandbox
+# refuses to start with it) and stops the session from gaining privileges.
+exec setpriv --ambient-caps=-all --inh-caps=-all --no-new-privs \
+  cage -d -m last -- "$here/run-apps" "$program" "$proctor"

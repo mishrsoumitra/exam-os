@@ -1,0 +1,12 @@
+[Unit]
+Description=Name lookups for the allowed hosts only
+Requires=exam-config.service
+After=exam-config.service systemd-resolved.service
+
+[Service]
+ExecStart=/usr/sbin/dnsmasq --keep-in-foreground --conf-file=/run/exam/dnsmasq.conf
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target

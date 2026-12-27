@@ -1,0 +1,110 @@
+#!/bin/bash
+# Builds a live, locked-down Ubuntu 26.04 LTS exam image.
+#   sudo ./build.sh          full build
+#   sudo ./build.sh iso      repack only, after editing exam.conf
+# It only writes inside ./build and ./out. It never writes to a disk device.
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+build=${BUILD_DIR:-$here/build}
+out=${OUT_DIR:-$here/out}
+conf=${EXAM_CONF:-$here/exam.conf}
+
+# Every package comes from this dated copy of the Ubuntu archive. Move the date
+# forward to pick up security updates, then rebuild and retest.
+snapshot=${SNAPSHOT:-20261226T000000Z}
+mirror=https://snapshot.ubuntu.com/ubuntu/$snapshot
+suite=resolute
+label=EXAMOS
+
+die() { echo "error: $*" >&2; exit 1; }
+[[ $EUID -eq 0 ]] || die "run this with sudo"
+[[ $(uname -m) == x86_64 ]] || die "build on an x86-64 machine"
+for tool in mmdebstrap mksquashfs xorriso mformat mcopy sbverify; do
+  command -v "$tool" >/dev/null || die "missing $tool, see README.md for the packages to install"
+done
+
+s=$snapshot
+SOURCE_DATE_EPOCH=$(date -u -d "${s:0:4}-${s:4:2}-${s:6:2} ${s:9:2}:${s:11:2}:${s:13:2}" +%s)
+export SOURCE_DATE_EPOCH
+mkdir -p "$build" "$out"
+
+build_rootfs() {
+  rm -rf "${build:?}/bootfiles"
+  rm -f "${build:?}/rootfs.tar" "${build:?}/squashfs.img"
+  mkdir -p "$build/bootfiles"
+  local packages
+  packages=$(grep -v '^#' "$here/packages.txt" | paste -sd,)
+  # Exam apps: every .deb in the apps folder is installed with its dependencies.
+  local deb app_hook=()
+  for deb in "$here"/apps/*.deb; do
+    [[ -e $deb ]] || continue
+    packages+=,$deb
+    app_hook=(--hook-dir=/usr/share/mmdebstrap/hooks/file-mirror-automount)
+  done
+  local keyring=/usr/share/keyrings/ubuntu-archive-keyring.gpg
+  mmdebstrap --mode=root --variant=apt --architectures=amd64 \
+    --components=main,universe --keyring="$keyring" \
+    --include="$packages" "${app_hook[@]}" \
+    --dpkgopt='path-exclude=/usr/share/man/*' \
+    --dpkgopt='path-exclude=/usr/share/doc/*' \
+    --dpkgopt='path-include=/usr/share/doc/*/copyright' \
+    --essential-hook="mkdir -p \"\$1/etc/dracut.conf.d\" && cp '$here/overlay/etc/dracut.conf.d/exam.conf' \"\$1/etc/dracut.conf.d/\"" \
+    --customize-hook="'$here/customize.sh' \"\$1\" '$here/overlay' '$build/bootfiles'" \
+    "$suite" "$build/rootfs.tar" \
+    "deb $mirror $suite main universe" \
+    "deb $mirror $suite-updates main universe" \
+    "deb $mirror $suite-security main universe"
+  mksquashfs - "$build/squashfs.img" -tar -noappend -comp zstd -Xcompression-level 19 -b 256K \
+    -quiet -no-progress < "$build/rootfs.tar"
+  rm "${build:?}/rootfs.tar"
+}
+
+build_iso() {
+  local bootfiles=$build/bootfiles
+  [[ -s $build/squashfs.img && -s $bootfiles/vmlinuz ]] || die "run a full build first"
+  grep -q '^EXAM_URL=https\?://.' "$conf" || die "EXAM_URL in $conf must start with https:// or http://"
+
+  # Refuse to pack boot files that would fail with Secure Boot on.
+  local signed
+  for signed in shimx64.efi grubx64.efi vmlinuz; do
+    sbverify --list "$bootfiles/$signed" 2>/dev/null | grep 'issuer:' >/dev/null || die "$signed is not signed"
+  done
+
+  local iso=$build/iso
+  rm -rf "${build:?}/iso"
+  mkdir -p "$iso"/{.disk,boot/grub/i386-pc,LiveOS}
+  # Ubuntu's signed GRUB finds the boot medium by looking for this file.
+  echo "Ubuntu 26.04 based exam image, packages from $snapshot" > "$iso/.disk/info"
+  cp "$here/grub.cfg" "$iso/boot/grub/grub.cfg"
+  cp "$bootfiles/vmlinuz" "$bootfiles/initrd.img" "$iso/boot/"
+  cp "$bootfiles/eltorito.img" "$iso/boot/grub/i386-pc/"
+  ln "$build/squashfs.img" "$iso/LiveOS/squashfs.img" 2>/dev/null || cp "$build/squashfs.img" "$iso/LiveOS/"
+  install -m 0644 "$conf" "$iso/exam.conf"
+
+  local esp=$build/esp.img
+  truncate -s 0 "$esp" && truncate -s 8M "$esp"
+  mformat -i "$esp" -N 45584d31 -v EXAMESP ::
+  mmd -i "$esp" ::/EFI ::/EFI/BOOT
+  touch -d "@$SOURCE_DATE_EPOCH" "$bootfiles"/*.efi
+  mcopy -m -i "$esp" "$bootfiles/shimx64.efi" ::/EFI/BOOT/BOOTX64.EFI
+  mcopy -m -i "$esp" "$bootfiles/grubx64.efi" "$bootfiles/mmx64.efi" ::/EFI/BOOT/
+
+  find "$iso" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
+  xorriso -as mkisofs -quiet -r -V "$label" -o "$out/exam-os.iso" \
+    --grub2-mbr "$bootfiles/boot_hybrid.img" --mbr-force-bootable -partition_offset 16 \
+    -append_partition 2 0xef "$esp" -appended_part_as_gpt \
+    -c /boot/boot.cat \
+    -b /boot/grub/i386-pc/eltorito.img -no-emul-boot -boot-load-size 4 -boot-info-table --grub2-boot-info \
+    -eltorito-alt-boot -e --interval:appended_partition_2:all:: -no-emul-boot \
+    "$iso"
+  cp "$bootfiles/packages.manifest" "$out/exam-os.manifest"
+  (cd "$out" && sha256sum exam-os.iso > exam-os.iso.sha256)
+  ls -lh "$out"
+}
+
+case ${1:-all} in
+  all) build_rootfs; build_iso ;;
+  iso) build_iso ;;
+  *) die "usage: sudo ./build.sh [all|iso]" ;;
+esac

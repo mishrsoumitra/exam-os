@@ -1,0 +1,78 @@
+#!/bin/bash
+# Called by mmdebstrap once the packages are installed. $1 is the new system.
+set -euo pipefail
+root=${1:?} overlay=${2:?} bootdir=${3:?}
+
+cp -r --no-preserve=ownership "$overlay/." "$root/"
+# Launchers for the exam apps, see "Adding an exam app" in README.md.
+install -d "$root/usr/lib/exam-kiosk/apps"
+for launcher in "$overlay"/../apps/*.launch; do
+  [[ -e $launcher ]] || continue
+  name=$(basename "$launcher" .launch)
+  install -m 0755 "$launcher" "$root/usr/lib/exam-kiosk/apps/$name"
+done
+echo exam > "$root/etc/hostname"
+printf '127.0.0.1 localhost exam\n::1 localhost\n' > "$root/etc/hosts"
+
+# The browser account: no password, no login shell, no sudo on the system.
+chroot "$root" useradd --uid 1000 --create-home --shell /usr/sbin/nologin exam
+chroot "$root" passwd --lock root >/dev/null
+chroot "$root" /usr/lib/x86_64-linux-gnu/glib-2.0/glib-compile-schemas /usr/share/glib-2.0/schemas
+
+systemctl --root="$root" set-default graphical.target
+systemctl --root="$root" enable exam-config.service exam-dns.service exam-kiosk.service nftables.service \
+  NetworkManager.service systemd-resolved.service systemd-timesyncd.service
+# No text logins, no reboot by Ctrl+Alt+Del, no background maintenance.
+systemctl --root="$root" mask getty@.service serial-getty@.service console-getty.service \
+  container-getty@.service autovt@.service debug-shell.service ctrl-alt-del.target \
+  NetworkManager-wait-online.service getty-static.service apt-daily.timer apt-daily-upgrade.timer \
+  dpkg-db-backup.timer e2scrub_all.timer e2scrub_reap.service fstrim.timer motd-news.timer
+# Work that is only useful on an installed system, but would run at every live start.
+systemctl --root="$root" mask ldconfig.service systemd-journal-catalog-update.service \
+  systemd-update-done.service systemd-sysusers.service systemd-binfmt.service \
+  netplan-configure.service NetworkManager-dispatcher.service systemd-pcrphase.service \
+  systemd-pcrphase-sysinit.service
+
+# AppArmor compiles its profiles at every start. Keep the one this image uses
+# (it lets the browser build its sandbox) and drop those of absent programs.
+find "$root/etc/apparmor.d" -maxdepth 1 -type f ! -name bwrap-userns-restrict -delete
+
+kernel=$(basename "$(echo "$root"/boot/vmlinuz-*)")
+version=${kernel#vmlinuz-}
+[[ -d $root/usr/lib/modules/$version ]] || { echo "expected exactly one kernel" >&2; exit 1; }
+chroot "$root" dracut --force --kver "$version" /boot/initrd.img-exam
+cp "$root/boot/$kernel" "$bootdir/vmlinuz"
+cp "$root/boot/initrd.img-exam" "$bootdir/initrd.img"
+chroot "$root" dpkg-query -W > "$bootdir/packages.manifest"
+
+# Boot loaders come from the same dated archive but are not installed.
+tmp=$root/tmp/bootloaders
+mkdir -p "$tmp/debs" "$tmp/x"
+(cd "$tmp/debs" && APT_CONFIG=$MMDEBSTRAP_APT_CONFIG apt-get download -o APT::Sandbox::User=root \
+  shim-signed grub-efi-amd64-signed grub-pc-bin grub2-common)
+for deb in "$tmp"/debs/*.deb; do
+  dpkg-deb -x "$deb" "$tmp/x"
+  # shellcheck disable=SC2016
+  dpkg-deb -W --showformat='${Package}\t${Version}\n' "$deb" >> "$bootdir/packages.manifest"
+done
+cp "$tmp/x/usr/lib/shim/shimx64.efi.signed.latest" "$bootdir/shimx64.efi"
+cp "$tmp/x/usr/lib/shim/mmx64.efi" "$bootdir/mmx64.efi"
+cp "$tmp/x/usr/lib/grub/x86_64-efi-signed/gcdx64.efi.signed" "$bootdir/grubx64.efi"
+cp "$tmp/x/usr/lib/grub/i386-pc/boot_hybrid.img" "$bootdir/"
+chroot "$root" /tmp/bootloaders/x/usr/bin/grub-mkimage \
+  -d /tmp/bootloaders/x/usr/lib/grub/i386-pc -O i386-pc-eltorito -p /boot/grub \
+  -o /tmp/bootloaders/eltorito.img \
+  biosdisk iso9660 part_gpt part_msdos normal linux search all_video test
+cp "$tmp/eltorito.img" "$bootdir/"
+
+# The kernel and initramfs live on the ISO itself, so drop the copies.
+rm -rf "${root:?}/tmp/bootloaders"
+rm -f "${root:?}"/boot/vmlinuz* "${root:?}"/boot/initrd.img* "${root:?}"/boot/System.map* \
+  "${root:?}"/var/log/dpkg.log "${root:?}"/var/log/alternatives.log \
+  "${root:?}"/var/cache/ldconfig/aux-cache "${root:?}"/var/lib/dbus/machine-id
+# Remote-tape helper link, unused here. Some build machines unpack it differently.
+rm -f "${root:?}/etc/rmt"
+: > "$root/etc/machine-id"
+# All programs ask exam-dns, which only knows the allowed hosts.
+rm -f "${root:?}/etc/resolv.conf"
+echo 'nameserver 127.0.0.1' > "$root/etc/resolv.conf"

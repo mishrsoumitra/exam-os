@@ -1,0 +1,15 @@
+[Unit]
+Description=Read the exam settings from the boot medium
+DefaultDependencies=no
+After=local-fs.target nftables.service
+Requires=nftables.service
+Before=NetworkManager.service exam-kiosk.service shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/exam-kiosk/apply-config
+
+[Install]
+WantedBy=multi-user.target

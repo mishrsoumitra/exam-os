@@ -1,0 +1,200 @@
+#!/usr/bin/python3 -I
+"""One full-screen web page, limited to the exam's hosts, with no browser UI."""
+import os
+import sys
+from urllib.parse import urlsplit
+
+import gi
+
+gi.require_version("Gdk", "4.0")
+gi.require_version("Gtk", "4.0")
+gi.require_version("WebKit", "6.0")
+from gi.repository import Gdk, Gio, GLib, Gtk, WebKit  # noqa: E402
+
+CONFIG = "/run/exam/exam.conf"
+RETRY_SECONDS = 3
+
+
+def read_config(path):
+    config = {}
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            key, sep, value = line.rstrip("\n").partition("=")
+            if sep:
+                config[key] = value.strip()
+    return config
+
+
+class Rules:
+    """Decides which addresses the student may navigate to."""
+
+    def __init__(self, exam_url, allowed_hosts):
+        exam = urlsplit(exam_url)
+        if exam.scheme not in ("http", "https") or not exam.hostname:
+            raise ValueError("EXAM_URL must start with https:// or http://")
+        self.schemes = {"https", exam.scheme}
+        self.hosts = {exam.hostname}
+        self.suffixes = []
+        for item in allowed_hosts.lower().split(","):
+            item = item.strip()
+            if item.startswith("*."):
+                self.suffixes.append(item[1:])
+            elif item:
+                self.hosts.add(item)
+
+    def allows(self, uri):
+        if uri in ("about:blank", "about:srcdoc"):
+            return True
+        try:
+            parts = urlsplit(uri)
+            host = parts.hostname or ""
+        except ValueError:
+            return False
+        if parts.scheme not in self.schemes:
+            return False
+        return host in self.hosts or any(host.endswith(s) for s in self.suffixes)
+
+
+def pick_zoom(setting, monitor):
+    try:
+        return min(max(float(setting), 0.5), 4.0)
+    except ValueError:
+        pass
+    if monitor is None or monitor.get_width_mm() < 100:
+        return 1.0
+    dpi = monitor.get_geometry().width * monitor.get_scale() / (monitor.get_width_mm() / 25.4)
+    return min(max(round(dpi / 120 * 4) / 4, 1.0), 3.0)
+
+
+class Kiosk(Gtk.Application):
+    def __init__(self, config):
+        super().__init__(flags=Gio.ApplicationFlags.NON_UNIQUE)
+        self.config = config
+        self.retry_uri = None
+
+    def do_activate(self):
+        self.message = Gtk.Label(wrap=True, justify=Gtk.Justification.CENTER)
+        self.message.add_css_class("background")
+        # The message covers the page instead of replacing it, so that the page
+        # always has its real size, also while it loads.
+        self.layers = Gtk.Overlay()
+        self.layers.add_overlay(self.message)
+        window = Gtk.ApplicationWindow(application=self, child=self.layers, decorated=False)
+        window.connect("close-request", lambda *_: True)
+        # cage makes the window fill the screen. Do not call fullscreen() here:
+        # cage 0.2.1 aborts if a window asks before it is first shown.
+
+        # start-session sets this when the exam must not open.
+        if os.environ.get("EXAM_ERROR"):
+            self.say(os.environ["EXAM_ERROR"])
+            window.present()
+            return
+
+        try:
+            self.rules = Rules(self.config.get("EXAM_URL", ""),
+                               self.config.get("ALLOWED_HOSTS", ""))
+        except ValueError as error:
+            self.say(f"The exam settings are not valid.\n{error}")
+        else:
+            self.say("Connecting to the exam…")
+            self.start_browser()
+        window.present()
+
+    def say(self, text):
+        self.message.set_markup(f'<span size="x-large">{GLib.markup_escape_text(text)}</span>')
+        self.message.set_visible(True)
+
+    def start_browser(self):
+        settings = WebKit.Settings(
+            enable_developer_extras=False,
+            enable_media_stream=False,
+            enable_webrtc=False,
+            javascript_can_open_windows_automatically=False,
+            enable_back_forward_navigation_gestures=False,
+        )
+        if os.environ.get("EXAM_SOFTWARE_RENDERING"):
+            settings.set_hardware_acceleration_policy(WebKit.HardwareAccelerationPolicy.NEVER)
+        session = WebKit.NetworkSession.new_ephemeral()
+        session.connect("download-started", lambda _s, download: download.cancel())
+        self.view = WebKit.WebView(network_session=session, settings=settings)
+        monitors = Gdk.Display.get_default().get_monitors()
+        self.view.set_zoom_level(pick_zoom(self.config.get("ZOOM", "auto"), monitors.get_item(0)))
+
+        self.view.connect("decide-policy", self.on_decide_policy)
+        self.view.connect("create", lambda *_: None)
+        self.view.connect("context-menu", lambda *_: True)
+        self.view.connect("print", lambda *_: True)
+        self.view.connect("permission-request", self.on_permission_request)
+        self.view.connect("run-file-chooser", self.on_file_chooser)
+        self.view.connect("load-changed", self.on_load_changed)
+        self.view.connect("load-failed", self.on_load_failed)
+        self.view.connect("load-failed-with-tls-errors", self.on_tls_failed)
+        self.view.connect("web-process-terminated", self.on_crash)
+        self.layers.set_child(self.view)
+        self.view.load_uri(self.config["EXAM_URL"])
+
+    def on_decide_policy(self, view, decision, kind):
+        if kind == WebKit.PolicyDecisionType.RESPONSE:
+            if decision.is_mime_type_supported():
+                return False
+            decision.ignore()
+            return True
+        uri = decision.get_navigation_action().get_request().get_uri()
+        if not self.rules.allows(uri):
+            print(f"blocked navigation: {uri}", file=sys.stderr, flush=True)
+            decision.ignore()
+        elif kind == WebKit.PolicyDecisionType.NEW_WINDOW_ACTION:
+            decision.ignore()
+            view.load_uri(uri)
+        else:
+            decision.use()
+        return True
+
+    def on_permission_request(self, _view, request):
+        request.deny()
+        return True
+
+    def on_file_chooser(self, _view, request):
+        request.cancel()
+        return True
+
+    def on_load_changed(self, _view, event):
+        if event == WebKit.LoadEvent.COMMITTED:
+            self.retry_uri = None
+            self.message.set_visible(False)
+            self.view.grab_focus()
+
+    def on_load_failed(self, _view, _event, uri, error):
+        if (error.matches(WebKit.NetworkError.quark(), WebKit.NetworkError.CANCELLED)
+                or error.matches(WebKit.PolicyError.quark(),
+                                 WebKit.PolicyError.FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE)):
+            return True
+        print(f"load failed: {uri}: {error.message}", file=sys.stderr, flush=True)
+        self.retry(uri, "Waiting for the exam server.\n"
+                        "Check the network cable or Wi-Fi. This page keeps trying.")
+        return True
+
+    def on_tls_failed(self, _view, uri, _certificate, errors):
+        print(f"certificate rejected: {uri}: {errors}", file=sys.stderr, flush=True)
+        self.retry(uri, "The exam server's security certificate was not accepted.\n"
+                        "Tell the invigilator. This page keeps trying.")
+        return True
+
+    def on_crash(self, view, _reason):
+        self.retry(view.get_uri() or self.config["EXAM_URL"], "Reopening the exam…")
+
+    def retry(self, uri, text):
+        self.say(text)
+        if self.retry_uri is None:
+            GLib.timeout_add_seconds(RETRY_SECONDS, self.on_retry)
+        self.retry_uri = uri
+
+    def on_retry(self):
+        uri, self.retry_uri = self.retry_uri, None
+        if uri:
+            self.view.load_uri(uri)
+        return GLib.SOURCE_REMOVE
+
+
+if __name__ == "__main__":
+    sys.exit(Kiosk(read_config(CONFIG)).run(None))

@@ -1,0 +1,81 @@
+#!/bin/bash
+# Reads exam.conf from the boot medium as data. It is never executed.
+set -euo pipefail
+
+src=${1:-/run/initramfs/live/exam.conf}
+declare -A cfg=([EXAM_APP]=browser [PROCTOR_APP]="" [EXAM_URL]="" [ALLOWED_HOSTS]="" [WIFI_SSID]="" [WIFI_PASSWORD]=""
+                [KEYBOARD_LAYOUT]=us [ZOOM]=auto [BLOCK_VM]=yes)
+if [[ -r $src ]]; then
+  while IFS= read -r line || [[ -n $line ]]; do
+    line=${line%$'\r'}
+    [[ $line == \#* || $line != *=* ]] && continue
+    key=${line%%=*}
+    case $key in
+      EXAM_APP|PROCTOR_APP|EXAM_URL|ALLOWED_HOSTS|WIFI_SSID|WIFI_PASSWORD|KEYBOARD_LAYOUT|ZOOM|BLOCK_VM)
+        cfg[$key]=${line#*=} ;;
+    esac
+  done < "$src"
+fi
+
+install -d -m 0755 /run/exam
+for key in EXAM_URL ALLOWED_HOSTS ZOOM; do
+  printf '%s=%s\n' "$key" "${cfg[$key]}"
+done > /run/exam/exam.conf
+
+layout=${cfg[KEYBOARD_LAYOUT]}
+[[ $layout =~ ^[a-z,]+$ ]] || layout=us
+app=${cfg[EXAM_APP]}
+[[ $app =~ ^[a-z0-9-]+$ ]] || app=invalid
+proctor=${cfg[PROCTOR_APP]}
+[[ $proctor =~ ^[a-z0-9-]*$ ]] || proctor=invalid
+block_vm=yes
+[[ ${cfg[BLOCK_VM]} == no ]] && block_vm=no
+printf 'XKB_DEFAULT_LAYOUT=%s\nEXAM_APP=%s\nPROCTOR_APP=%s\nBLOCK_VM=%s\n' \
+  "$layout" "$app" "$proctor" "$block_vm" > /run/exam/env
+
+if [[ ${cfg[EXAM_URL]} =~ ^https?://[^/]*:([0-9]{1,5})(/|$) ]]; then
+  nft add element inet exam webports "{ ${BASH_REMATCH[1]} }" || true
+fi
+
+# Allow the exam address and ALLOWED_HOSTS, and nothing else. dnsmasq refuses
+# every other name, and adds the addresses of allowed names to the firewall.
+url_host=${cfg[EXAM_URL]#*://}
+url_host=${url_host%%[/?#]*}
+url_host=${url_host##*@}
+url_host=${url_host%:*}
+{
+  printf '%s\n' port=53 listen-address=127.0.0.1 bind-interfaces no-resolv no-hosts no-negcache
+  # For the system clock, which the exam account cannot use.
+  printf '%s\n' server=/ntp.ubuntu.com/127.0.0.53
+  IFS=, read -ra hosts <<< "$url_host,${cfg[ALLOWED_HOSTS]}"
+  for host in "${hosts[@]}"; do
+    read -r host <<< "$host"
+    host=${host#\*.}
+    if [[ $host =~ ^[0-9.]+$ ]]; then
+      nft add element inet exam allowed4 "{ $host }" || true
+    elif [[ $host =~ ^[A-Za-z0-9.-]+$ ]]; then
+      printf 'server=/%s/127.0.0.53\n' "$host"
+      printf 'nftset=/%s/4#inet#exam#allowed4,6#inet#exam#allowed6\n' "$host"
+    elif [[ -n $host ]]; then
+      echo "ignored invalid host: $host" >&2
+    fi
+  done
+} > /run/exam/dnsmasq.conf
+
+if [[ -n ${cfg[WIFI_SSID]} ]]; then
+  dir=/run/NetworkManager/system-connections
+  install -d -m 0700 "$dir"
+  # The byte form of an SSID needs no escaping in a NetworkManager keyfile.
+  ssid=$(printf '%s' "${cfg[WIFI_SSID]}" | od -An -v -tu1 | tr -s ' \n' ';')
+  ssid=${ssid#;}
+  psk=${cfg[WIFI_PASSWORD]//\\/\\\\}
+  umask 077
+  {
+    printf '[connection]\nid=exam-wifi\ntype=wifi\nautoconnect-retries=0\n\n'
+    printf '[wifi]\nmode=infrastructure\nssid=%s\n\n' "${ssid%;};"
+    if [[ -n $psk ]]; then
+      printf '[wifi-security]\nkey-mgmt=wpa-psk\npsk=%s\n\n' "$psk"
+    fi
+    printf '[ipv4]\nmethod=auto\n\n[ipv6]\nmethod=auto\n'
+  } > "$dir/exam-wifi.nmconnection"
+fi

@@ -1,0 +1,22 @@
+<!doctype html><meta charset="utf-8"><title>Test exam</title>
+<style>body{font:20px "Noto Sans",sans-serif;max-width:44em;margin:2em auto;padding:0 1em}
+a,button{display:inline-block;margin:.3em 0}textarea{width:100%;height:4em;font:inherit}</style>
+<h1>Sample exam page</h1>
+<p>This is a local test page, not a real exam. &nbsp; हिन्दी परीक्षा &nbsp; ∫ x² dx</p>
+<p>1. Type an answer:</p><textarea id="t" autofocus></textarea>
+<p id="r">Checks running…</p>
+<script>
+const seen = m => fetch('/report?' + encodeURIComponent(m));
+const results = [];
+const note = m => { results.push(m); document.getElementById('r').innerText = results.join('\n'); seen(m); };
+document.getElementById('t').addEventListener('input', e => seen('typed ' + e.target.value));
+document.addEventListener('visibilitychange', () => seen('visibility ' + document.visibilityState));
+note('page loaded, ' + innerWidth + 'x' + innerHeight + ', zoom ' + devicePixelRatio);
+note('camera API: ' + (navigator.mediaDevices ? 'present' : 'absent'));
+note('popup: ' + (window.open('http://10.0.2.2:8000/popup') ? 'opened' : 'refused'));
+const go = (label, url, ms) => setTimeout(() => { seen('trying ' + label); location.href = url; }, ms);
+go('other host', 'http://10.0.2.3:8000/escaped', 1500);
+go('local file', 'file:///etc/passwd', 3000);
+go('data page', 'data:text/html,escaped', 4500);
+setTimeout(() => note('still on ' + location.host + ' after 3 attempts to leave'), 6500);
+</script>
