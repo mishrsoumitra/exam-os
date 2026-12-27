@@ -49,7 +49,7 @@ proctor=
 # Without a 3D driver, plain 2D drawing is lighter than emulating a 3D card.
 render_nodes=(/dev/dri/renderD*)
 if ((${#render_nodes[@]} == 0)); then
-  export WLR_RENDERER=pixman GSK_RENDERER=cairo EXAM_SOFTWARE_RENDERING=1
+  export WLR_RENDERER=pixman GSK_RENDERER=cairo GDK_DISABLE=gl,vulkan EXAM_SOFTWARE_RENDERING=1
 fi
 export WLR_RENDERER_ALLOW_SOFTWARE=1
 

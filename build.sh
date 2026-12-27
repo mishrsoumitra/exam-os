@@ -20,7 +20,7 @@ label=EXAMOS
 die() { echo "error: $*" >&2; exit 1; }
 [[ $EUID -eq 0 ]] || die "run this with sudo"
 [[ $(uname -m) == x86_64 ]] || die "build on an x86-64 machine"
-for tool in mmdebstrap mksquashfs xorriso mformat mcopy sbverify; do
+for tool in mmdebstrap mksquashfs xorriso mformat mcopy sbverify cpio zstd; do
   command -v "$tool" >/dev/null || die "missing $tool, see README.md for the packages to install"
 done
 
@@ -50,7 +50,6 @@ build_rootfs() {
     --dpkgopt='path-exclude=/usr/share/man/*' \
     --dpkgopt='path-exclude=/usr/share/doc/*' \
     --dpkgopt='path-include=/usr/share/doc/*/copyright' \
-    --essential-hook="mkdir -p \"\$1/etc/dracut.conf.d\" && cp '$here/overlay/etc/dracut.conf.d/exam.conf' \"\$1/etc/dracut.conf.d/\"" \
     --customize-hook="'$here/customize.sh' \"\$1\" '$here/overlay' '$build/bootfiles'" \
     "$suite" "$build/rootfs.tar" \
     "deb $mirror $suite main universe" \

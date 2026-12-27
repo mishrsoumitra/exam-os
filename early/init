@@ -1,0 +1,84 @@
+#!/bin/sh
+# shellcheck shell=dash
+# The first program Linux runs, from the small RAM disk that the boot loader
+# loads. It finds the exam stick, puts the system together and starts it.
+# It replaces a general-purpose tool that looked at every device first and was
+# several times bigger. It only ever reads the stick, and never mounts a disk
+# without our label. There is no shell to drop into: if it fails, it restarts.
+export PATH=/bin
+label=EXAMOS
+live=/run/initramfs
+
+mount -t devtmpfs -o mode=0755,nosuid dev /dev
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t tmpfs -o mode=0755,nosuid,nodev run /run
+exec < /dev/null > /dev/kmsg 2>&1
+
+fail() {
+  echo "exam-init: $1"
+  printf '\n\n  %s\n  Use another USB port or another exam stick. Restarting in 15 seconds.\n' "$1" > /dev/tty0
+  sleep 15
+  reboot -f
+}
+
+# Loads the driver of every device found so far, for the drivers in this RAM
+# disk. Most USB ports and disks need none: those drivers are inside the kernel.
+load_drivers() {
+  find /sys/devices -name modalias -exec cat {} + | grep -v ' ' | sort -u | xargs modprobe -qab 2> /dev/null
+}
+
+# An ISO 9660 disc has its label at byte 32808.
+has_label() {
+  [ "$(dd if="$1" bs=1 skip=32808 count=${#label} 2> /dev/null)" = "$label" ]
+}
+
+find_stick() {
+  for disk in $1; do
+    disk=/dev/${disk##*/}
+    if [ -b "$disk" ] && has_label "$disk" && mount -t iso9660 -o ro,nosuid,nodev "$disk" "$live/live"; then
+      [ -f "$live/live/LiveOS/squashfs.img" ] && return 0
+      umount "$live/live"
+    fi
+  done
+  return 1
+}
+
+mkdir -m 0700 "$live"
+mkdir "$live/live" "$live/system" "$live/changes" /new
+modprobe -a isofs overlay usb-storage uas
+
+tries=0
+until find_stick '/sys/block/sd* /sys/block/mmcblk*'; do
+  tries=$((tries + 1))
+  # USB sticks need only the drivers above. Card readers need their own.
+  [ $((tries % 10)) = 5 ] && load_drivers
+  # An empty DVD drive can answer slowly, so look there last.
+  [ $((tries % 50)) = 49 ] && find_stick '/sys/block/sr*' && break
+  [ "$tries" -lt 600 ] || fail 'The exam USB stick could not be read.'
+  sleep 0.05
+done
+echo "exam-init: found $disk"
+
+# Read in small pieces, see 61-exam-readahead.rules.
+echo 128 > "/sys/block/${disk##*/}/queue/read_ahead_kb"
+echo 128 > /sys/block/loop0/queue/read_ahead_kb
+# threads=multi unpacks on all processor cores. The default is one core.
+if ! losetup -r /dev/loop0 "$live/live/LiveOS/squashfs.img" ||
+  ! mount -t squashfs -o ro,nodev,threads=multi /dev/loop0 "$live/system"; then
+  fail 'The exam USB stick is damaged.'
+fi
+# Changes go to memory and are gone when the computer is switched off.
+mount -t tmpfs -o mode=0755,size=50% changes "$live/changes"
+mkdir "$live/changes/upper" "$live/changes/work"
+mount -t overlay -o "lowerdir=$live/system,upperdir=$live/changes/upper,workdir=$live/changes/work" exam /new ||
+  fail 'The exam system could not be started.'
+
+# Read the browser's files in the background while the system starts.
+xargs -P 4 -n 6 cat < "$live/system/usr/lib/exam-kiosk/preload" > /dev/null 2>&1 &
+
+echo 'exam-init: starting the system'
+for dir in dev proc sys run; do
+  mount -o move "/$dir" "/new/$dir"
+done
+exec switch_root /new /sbin/init

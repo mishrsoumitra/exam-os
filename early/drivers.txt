@@ -1,0 +1,19 @@
+# Drivers in the RAM disk that starts first, as paths under the kernel's driver
+# folder. Everything these need is added automatically. USB ports, USB sticks
+# and SATA are already inside Ubuntu's kernel or listed here. All other drivers
+# are on the stick and load later.
+fs/isofs
+fs/overlayfs
+# USB sticks and USB card readers
+drivers/usb/storage
+drivers/usb/host/xhci-pci-renesas.ko
+drivers/usb/host/xhci-plat-hcd.ko
+drivers/usb/dwc3
+drivers/thunderbolt
+# Built-in SD card readers
+drivers/misc/cardreader
+drivers/mmc/core
+drivers/mmc/host
+drivers/pinctrl/intel
+# DVD drives
+drivers/ata/ahci.ko

@@ -59,9 +59,11 @@ if "GITHUB_STEP_SUMMARY" in os.environ:
         handle.write(f"### Boot time (virtual machine)\n\n{report}\n\nA real laptop and stick will differ.\n")
 
 if "GITHUB_ACTIONS" in os.environ:
-    print("::group::Journal of the first start")
-    print((args.work / "start-1/journal.txt").read_text(encoding="utf-8", errors="replace"))
-    print("::endgroup::")
+    # The journal has the wrong times for kernel messages from before it started.
+    for name in ("dmesg.txt", "journal.txt"):
+        print(f"::group::{name} of the first start")
+        print((args.work / "start-1" / name).read_text(encoding="utf-8", errors="replace"))
+        print("::endgroup::")
 
 slowest = max(row[3] for row in rows)
 if not have_kvm():

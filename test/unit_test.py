@@ -78,6 +78,24 @@ class Zoom(unittest.TestCase):
         self.assertEqual(kiosk.pick_zoom("99", None), 4.0)
 
 
+class Network(unittest.TestCase):
+    header = "Iface\tDestination\tGateway\n"
+
+    def ready(self, routes, resolver):
+        with tempfile.TemporaryDirectory() as folder:
+            pathlib.Path(folder, "route").write_text(self.header + routes)
+            pathlib.Path(folder, "resolv.conf").write_text(resolver)
+            return kiosk.network_ready(f"{folder}/route", f"{folder}/resolv.conf")
+
+    def test_needs_a_route_and_a_name_server(self):
+        way_out, local = "enp0s2\t00000000\t0202000A\n", "enp0s2\t0002000A\t00000000\n"
+        server = "# comment\nnameserver 10.0.2.3\n"
+        self.assertTrue(self.ready(local + way_out, server))
+        self.assertFalse(self.ready(local, server))
+        self.assertFalse(self.ready(way_out, "# nameserver goes here\n"))
+        self.assertFalse(kiosk.network_ready("/nonexistent", "/nonexistent"))
+
+
 class BootTimes(unittest.TestCase):
     def times(self, launch, handover):
         with tempfile.TemporaryDirectory() as folder:
@@ -188,9 +206,15 @@ class Shipped(unittest.TestCase):
         text = (ROOT / "grub.cfg").read_text(encoding="utf-8")
         self.assertRegex(text, r'(?m)^set superusers="locked"$')
         self.assertNotIn("password", text.replace("has no password", "").replace("without a password", ""))
-        for option in ("rd.shell=0", "rd.emergency=reboot", "panic=10", "systemd.gpt_auto=0"):
+        for option in ("panic=10", "systemd.gpt_auto=0"):
             self.assertIn(option, text)
         self.assertNotIn("systemd.debug", text)
+
+    def test_early_start_has_no_shell_to_drop_into(self):
+        text = (ROOT / "early/init").read_text(encoding="utf-8")
+        code = [line for line in text.splitlines()[1:] if not line.startswith("#")]
+        self.assertNotRegex("\n".join(code), r"\b(sh|ash|setsid|getty|login)\b")
+        self.assertTrue(code[-1].startswith("exec switch_root "))
 
     def test_console_switching_stays_off(self):
         command = (KIOSK / "start-session").read_text(encoding="utf-8").split("exec setpriv")[1]

@@ -28,6 +28,7 @@ send("analyze.txt", subprocess.run(["systemd-analyze", "time"], stdout=subproces
 script = urllib.request.urlopen(host + "guest-checks.sh").read()
 if CHECKS:
     send("checks.txt", subprocess.run(["bash"], input=script, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout)
+send("dmesg.txt", subprocess.run(["dmesg"], stdout=subprocess.PIPE).stdout)
 send("journal.txt", journal())
 """
 

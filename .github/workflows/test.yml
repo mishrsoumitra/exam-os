@@ -23,7 +23,7 @@ jobs:
         with:
           persist-credentials: false
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck
-      - run: shellcheck build.sh customize.sh test/guest-checks.sh overlay/usr/lib/exam-kiosk/{apply-config,start-session,run-apps}
+      - run: shellcheck build.sh customize.sh early/init early/build.sh test/guest-checks.sh overlay/usr/lib/exam-kiosk/{apply-config,start-session,run-apps}
       - run: python3 -m unittest discover -v -s test -p unit_test.py
 
   image:
@@ -41,7 +41,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            mmdebstrap squashfs-tools xorriso mtools sbsigntool ubuntu-keyring \
+            mmdebstrap squashfs-tools xorriso mtools sbsigntool ubuntu-keyring cpio zstd \
             qemu-system-x86 ovmf dosfstools
       - name: Allow hardware virtualization
         run: |
@@ -57,7 +57,7 @@ jobs:
           path: |
             build/squashfs.img
             build/bootfiles
-          key: system-${{ hashFiles('build.sh', 'customize.sh', 'packages.txt', 'overlay/**', 'apps/**') }}
+          key: system-${{ hashFiles('build.sh', 'customize.sh', 'packages.txt', 'early/**', 'overlay/**', 'apps/**') }}
       - name: Build the system image
         if: steps.cache.outputs.cache-hit != 'true'
         run: |

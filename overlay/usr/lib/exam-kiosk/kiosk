@@ -14,6 +14,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk, WebKit  # noqa: E402
 
 CONFIG = "/run/exam/exam.conf"
 RETRY_SECONDS = 3
+NETWORK_WAIT_SECONDS = 10
 FIRMWARE_TIMES = "/sys/firmware/acpi/fpdt/boot"
 
 
@@ -92,6 +93,12 @@ def boot_times(shown, times=FIRMWARE_TIMES):
     return launch, handover - launch, shown
 
 
+def network_ready(routes="/proc/net/route", resolver="/run/systemd/resolve/resolv.conf"):
+    """True once the PC has a way out of its own network and a name server."""
+    has_route = any(line.split()[1:2] == ["00000000"] for line in read_text(routes).splitlines())
+    return has_route and "\nnameserver " in "\n" + read_text(resolver)
+
+
 class Kiosk(Gtk.Application):
     def __init__(self, config):
         super().__init__(flags=Gio.ApplicationFlags.NON_UNIQUE)
@@ -158,7 +165,17 @@ class Kiosk(Gtk.Application):
         self.view.connect("load-failed-with-tls-errors", self.on_tls_failed)
         self.view.connect("web-process-terminated", self.on_crash)
         self.layers.set_child(self.view)
+        # Opening the page before the network is up would fail, and cost a whole
+        # retry interval. Looking at two local files is cheap and bothers no server.
+        self.deadline = time.monotonic() + NETWORK_WAIT_SECONDS
+        if self.on_network_wait() == GLib.SOURCE_CONTINUE:
+            GLib.timeout_add(50, self.on_network_wait)
+
+    def on_network_wait(self):
+        if not network_ready() and time.monotonic() < self.deadline:
+            return GLib.SOURCE_CONTINUE
         self.view.load_uri(self.config["EXAM_URL"])
+        return GLib.SOURCE_REMOVE
 
     def on_decide_policy(self, view, decision, kind):
         if kind == WebKit.PolicyDecisionType.RESPONSE:

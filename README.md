@@ -11,7 +11,7 @@ It is meant for supervised halls: students bring laptops, you write and hand out
 You need an x86-64 Ubuntu 24.04 or newer machine, about 10 GB free, and 5 to 10 minutes.
 
 ```
-sudo apt install mmdebstrap squashfs-tools xorriso mtools sbsigntool ubuntu-keyring
+sudo apt install mmdebstrap squashfs-tools xorriso mtools sbsigntool ubuntu-keyring cpio zstd
 cp exam.example.conf exam.conf    # then edit exam.conf
 sudo ./build.sh
 ```

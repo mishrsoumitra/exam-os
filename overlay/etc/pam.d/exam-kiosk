@@ -1,3 +1,7 @@
 auth     required pam_deny.so
 account  include  common-account
-session  include  common-session
+session  required pam_unix.so
+# "early": do not wait for the network. "light": no service manager for this
+# user. Both only cost time here. An app that needs a D-Bus session bus can be
+# started with dbus-run-session.
+session  required pam_systemd.so class=user-early-light
