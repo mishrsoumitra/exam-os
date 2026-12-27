@@ -1,8 +1,8 @@
 #!/usr/bin/python3 -I
 """One full-screen web page, limited to the exam's hosts, with no browser UI.
 
-Loading the browser takes a while, so start-session runs "kiosk --early" before
-the screen is ready. The screen manager then runs plain "kiosk", which hands its
+Loading the browser takes a while, so exam-early.service runs "kiosk --early"
+before the screen is ready. The screen manager then runs plain "kiosk", which hands its
 screen to the early one and waits for it to end. Without an early one, it opens
 the page itself.
 """
@@ -10,7 +10,7 @@ import os
 import socket
 import sys
 
-EARLY = "/run/user/%d/exam-early" % os.getuid()
+EARLY = "/run/exam-early"
 
 
 def hand_over(path=EARLY):
@@ -27,7 +27,8 @@ def hand_over(path=EARLY):
             return False
 
 
-if __name__ == "__main__" and len(sys.argv) == 1 and hand_over():
+if (__name__ == "__main__" and len(sys.argv) == 1
+        and os.environ.get("EXAM_EARLY") and hand_over()):
     sys.exit(1)
 
 import contextlib  # noqa: E402
@@ -35,14 +36,6 @@ import json  # noqa: E402
 import re  # noqa: E402
 import time  # noqa: E402
 from urllib.parse import quote, urlsplit  # noqa: E402
-
-if __name__ == "__main__" and "--early" in sys.argv:
-    # Listen before loading, so that hand_over() finds this process in any case.
-    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    if os.path.exists(EARLY):
-        os.unlink(EARLY)
-    listener.bind(EARLY)
-    listener.listen(1)
 
 import gi  # noqa: E402
 
@@ -402,14 +395,16 @@ def main():
     if "--early" in sys.argv:
         for name in ("Settings", "NetworkSession", "WebView"):
             getattr(WebKit, name)
-        waiting, _ = listener.accept()  # stays open until this process ends
-        listener.close()
-        os.unlink(EARLY)
+        # systemd listens from the beginning, so hand_over() can never be too early.
+        with socket.socket(fileno=3) as listener:
+            waiting, _ = listener.accept()  # stays open until this process ends
         with waiting.makefile("r") as message:
             os.environ["WAYLAND_DISPLAY"], os.environ["EXAM_ERROR"] = message.read().split("\0")
         # The toolkit looked for a screen when it was loaded, too early to find one.
-        if Gdk.Display.open(os.environ["WAYLAND_DISPLAY"]) is None:
+        # Its Python part remembers that, and would refuse to open a window.
+        if Gdk.Display.open(os.environ["WAYLAND_DISPLAY"]) is None or not Gtk.init_check():
             return 1
+        sys.modules["gi.overrides.Gtk"].initialized = True
     return Kiosk(read_config(CONFIG)).run(None)
 
 
