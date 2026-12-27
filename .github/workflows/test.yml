@@ -81,17 +81,6 @@ jobs:
           df -h .
       - name: "Critical: boots fast (5 second limit)"
         run: python3 test/boot_time.py "$RUNNER_TEMP/test/exam-os.iso" results/boot-time
-      - name: TEMPORARY, repeat the app test on the version that once had no sound
-        if: success() || failure()
-        run: |
-          git fetch --depth 1 origin 68447cafad01cb26d6425ce6253b6f0c480f94f5
-          git worktree add /tmp/old FETCH_HEAD
-          cd /tmp/old
-          sudo BUILD_DIR=/tmp/old-build OUT_DIR=/tmp/old-out EXAM_CONF="$PWD/test/hardware.conf" ./build.sh > /tmp/old.log 2>&1 || tail /tmp/old.log
-          for n in 1 2 3 4 5 6 7 8; do
-            echo "OLD $n"; python3 test/hardware_test.py /tmp/old-out/exam-os.iso /tmp/rep/old$n app > /tmp/old$n.log || true
-            grep FAIL /tmp/old$n.log && grep -E "start-session|pipewire|wireplumber|hardware-check|snd_|/dev/snd" /tmp/rep/old$n/journal.txt || true
-          done
       - name: Lockdown with Secure Boot
         if: success() || failure()
         run: python3 test/lockdown_test.py "$RUNNER_TEMP/test/exam-os.iso" results/secure-boot

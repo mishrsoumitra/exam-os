@@ -3,22 +3,24 @@
 # The screen belongs to the exam program: when it ends, the session ends and is
 # started again. The proctor program runs beside it and is restarted if it stops.
 exam=$1 proctor=$2
-if [[ -n $proctor ]]; then
+# Runs a program beside the exam and starts it again whenever it stops.
+keep_running() {
   # $$ stays the process ID of the exam program after the exec below.
   while kill -0 $$ 2>/dev/null; do
-    "$proctor" &
+    "$1" &
     while kill -0 $$ 2>/dev/null && kill -0 $! 2>/dev/null; do sleep 1; done
     kill $! 2>/dev/null
     wait $!
-    echo "proctor app stopped" >&2
+    echo "$2 stopped" >&2
     sleep 1
-  done &
-fi
+  done
+}
+[[ -n $proctor ]] && keep_running "$proctor" "proctor app" &
 if [[ $exam != */kiosk ]]; then
-  # Sound for the apps. The built-in browser has sound switched off. Each of these
-  # ends when the exam program does (--pdeathsig).
+  # Sound for the apps. The built-in browser has sound switched off. wireplumber
+  # ends if it starts before pipewire is ready, so it has to be started again.
   for program in pipewire wireplumber pipewire-pulse; do
-    setpriv --pdeathsig TERM "$program" &
+    keep_running "$program" "$program" &
   done
   # The built-in browser shows hardware problems itself. For other apps, a
   # separate message covers the app until it is closed.

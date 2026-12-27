@@ -482,6 +482,24 @@ class RunApps(unittest.TestCase):
             self.assertEqual((folder / "started").read_text().split(), started, "proctor outlived the exam")
 
 
+    def test_sound_survives_starting_in_the_wrong_order(self):
+        # Like the real one, this wireplumber gives up if pipewire is not ready yet.
+        with tempfile.TemporaryDirectory() as folder:
+            folder = pathlib.Path(folder)
+            for name, script in (("exam", "exec sleep 6"),
+                                 ("pipewire", f"sleep 1; touch {folder}/ready; exec sleep 60"),
+                                 ("wireplumber", f"[ -e {folder}/ready ] || exit 69; echo $$ > {folder}/sound; exec sleep 60"),
+                                 ("pipewire-pulse", "exec sleep 60")):
+                (folder / name).write_text(f"#!/bin/sh\n{script}\n")
+                (folder / name).chmod(0o755)
+            subprocess.run([KIOSK / "run-apps", folder / "exam", ""], check=True, stderr=subprocess.DEVNULL,
+                           env={"PATH": f"{folder}:{os.environ['PATH']}"})
+            self.assertTrue((folder / "sound").exists(), "wireplumber was not started again")
+            time.sleep(3)
+            sound = int((folder / "sound").read_text())
+            self.assertFalse(os.path.exists(f"/proc/{sound}"), "sound outlived the exam")
+
+
 class Shipped(unittest.TestCase):
     """Settings that must not be loosened by accident."""
 
