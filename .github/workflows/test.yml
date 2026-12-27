@@ -23,7 +23,7 @@ jobs:
         with:
           persist-credentials: false
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck
-      - run: shellcheck build.sh customize.sh early/init early/build.sh test/guest-checks.sh overlay/usr/lib/exam-kiosk/{apply-config,start-session,run-apps}
+      - run: shellcheck build.sh customize.sh early/init early/build.sh test/guest-checks.sh overlay/usr/lib/exam-kiosk/{apply-config,first,run-apps,start-session}
       - run: python3 -m unittest discover -v -s test -p unit_test.py
 
   image:
