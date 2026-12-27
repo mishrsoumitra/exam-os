@@ -85,7 +85,7 @@ Some PCs do not report their firmware and boot loader times. Time those with a s
 
 About 205 MB is read from the stick before the exam page shows. By arithmetic alone that is about 2 seconds at 100 MB/s and about 7 seconds at 30 MB/s, which is typical of a USB 2 stick. So a slow stick cannot meet the 5 second limit, whatever the laptop. Joining Wi-Fi comes on top.
 
-`usb-storage.delay_use=100ms` in `grub.cfg` shortens a 1 second wait that Linux normally adds for USB sticks. Some slow sticks may need the full second. If a stick fails to start, remove that setting and rebuild.
+`delay_use=100ms` in `early/init` shortens a 1 second wait that Linux normally adds for USB sticks. Some slow sticks may need the full second. If a stick fails to start, raise that number and rebuild.
 
 ## Known limits
 

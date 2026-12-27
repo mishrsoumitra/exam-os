@@ -37,7 +37,10 @@ for number in range(1, args.starts + 1):
     with Machine(args.iso, args.work / f"start-{number}", checks=False, cpus=min(4, os.cpu_count())) as vm:
         if not vm.wait_for("saved /journal.txt", 120 if have_kvm() else 400):
             sys.exit(f"FAILED: start {number} never showed the exam page")
-        shown = re.search(r"exam page shown ([\d.]+) s", vm.read("journal.txt"))
+        journal = vm.read("journal.txt")
+        if "exam-kiosk.service: Scheduled restart" in journal:
+            sys.exit(f"FAILED: in start {number} the exam stopped and had to restart")
+        shown = re.search(r"exam page shown ([\d.]+) s", journal)
         if not shown or vm.firmware_done is None:
             sys.exit(f"FAILED: start {number} did not report its times")
         system = float(shown[1])
