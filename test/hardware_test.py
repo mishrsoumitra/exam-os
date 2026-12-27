@@ -91,7 +91,9 @@ with Machine(args.iso, args.work, checks="hardware-checks.sh", prepare=prepare,
         if args.scenario == "app":
             recorded = re.search(r"standin recorded (\d+) bytes", journal)
             expect("an app can record sound", recorded and int(recorded[1]) > 10000)
-            expect("an app can play sound", "standin played" in journal)
+            if not expect("an app can play sound", "standin played" in journal):
+                print("\n".join(line for line in journal.splitlines()
+                                if re.search(r"start-session|pipewire|wireplumber|hardware-check|snd_", line)))
 
 if problems:
     sys.exit("FAILED: " + "; ".join(problems))
