@@ -49,6 +49,10 @@ if [[ $BLOCK_VM == yes ]] && systemd-detect-virt --vm --quiet; then
   program=$here/kiosk
   export EXAM_ERROR="This exam cannot be taken inside a virtual machine.
 Start the computer directly from the exam USB stick."
+elif [[ -n $STUDENT_MISSING ]]; then
+  program=$here/kiosk
+  export EXAM_ERROR="This USB stick does not say which student it is for ($STUDENT_MISSING is missing).
+Please call the invigilator."
 elif [[ ! -x $program ]]; then
   program=$here/kiosk
   export EXAM_ERROR="The exam app \"$EXAM_APP\" is not on this USB stick."

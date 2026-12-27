@@ -28,8 +28,10 @@ def hand_over(path=EARLY):
 if __name__ == "__main__" and "--early" not in sys.argv and hand_over():
     sys.exit(1)
 
+import json  # noqa: E402
+import re  # noqa: E402
 import time  # noqa: E402
-from urllib.parse import urlsplit  # noqa: E402
+from urllib.parse import quote, urlsplit  # noqa: E402
 
 if __name__ == "__main__" and "--early" in sys.argv:
     # Listen before loading, so that hand_over() finds this process in any case.
@@ -47,6 +49,7 @@ gi.require_version("WebKit", "6.0")
 from gi.repository import Gdk, Gio, GLib, Gtk, WebKit  # noqa: E402
 
 CONFIG = "/run/exam/exam.conf"
+STUDENT = "/run/exam/student.json"
 RETRY_SECONDS = 3
 NETWORK_WAIT_SECONDS = 10
 FIRMWARE_TIMES = "/sys/firmware/acpi/fpdt/boot"
@@ -60,6 +63,18 @@ def read_config(path):
             if sep:
                 config[key] = value.strip()
     return config
+
+
+def fill_in(address, student):
+    """Puts the student's details into the address, where it says {student_id}.
+
+    They are percent-encoded, and the host part of the address takes none, so
+    they cannot change where the exam opens.
+    """
+    parts = re.fullmatch(r"([^/?#]*//[^/?#]*)(.*)", address)
+    if not parts or "{" in parts[1]:
+        raise ValueError("EXAM_URL must start with https:// or http:// and a host")
+    return parts[1] + re.sub(r"\{([a-z][a-z0-9_]*)\}", lambda name: quote(student[name[1]], safe=""), parts[2])
 
 
 class Rules:
@@ -159,7 +174,8 @@ class Kiosk(Gtk.Application):
             return
 
         try:
-            self.rules = Rules(self.config.get("EXAM_URL", ""),
+            self.config["EXAM_URL"] = fill_in(self.config.get("EXAM_URL", ""), json.loads(read_text(STUDENT) or "{}"))
+            self.rules = Rules(self.config["EXAM_URL"],
                                self.config.get("ALLOWED_HOSTS", ""))
         except ValueError as error:
             self.say(f"The exam settings are not valid.\n{error}")

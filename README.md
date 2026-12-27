@@ -1,6 +1,6 @@
 # Exam OS
 
-A USB stick image that starts a PC straight into one full-screen exam. There is no desktop, no terminal and no login. It is built from Ubuntu 26.04 LTS packages only and never touches the PC's own disk.
+A USB stick image that starts a PC straight into one full-screen exam. There is no desktop, no terminal and no login. It is built from Debian 13 packages only and never touches the PC's own disk.
 
 It is meant for supervised halls: students bring laptops, you write and hand out the sticks, and an invigilator is present.
 
@@ -11,14 +11,14 @@ It is meant for supervised halls: students bring laptops, you write and hand out
 You need an x86-64 Ubuntu 24.04 or newer machine, about 10 GB free, and 5 to 10 minutes.
 
 ```
-sudo apt install mmdebstrap squashfs-tools xorriso mtools sbsigntool ubuntu-keyring cpio zstd
+sudo apt install mmdebstrap squashfs-tools xorriso mtools sbsigntool debian-archive-keyring cpio zstd xz-utils
 cp exam.example.conf exam.conf    # then edit exam.conf
 sudo ./build.sh
 ```
 
-The result is `out/exam-os.iso` (about 1.2 GB). After changing only `exam.conf`, run `sudo ./build.sh iso`, which takes seconds.
+The result is `out/exam-os.iso` (about 0.9 GB). After changing only `exam.conf`, run `sudo ./build.sh iso`, which takes seconds.
 
-Every package comes from a dated copy of the Ubuntu archive (`snapshot` in `build.sh`), so the same scripts give the same image. Move that date forward before each exam season to pick up security fixes, then test again.
+Every package comes from a dated copy of the Debian archive (`snapshot` in `build.sh`), so the same scripts give the same image. Move that date forward before each exam season to pick up security fixes, then test again.
 
 ## Settings
 
@@ -26,13 +26,34 @@ Every package comes from a dated copy of the Ubuntu archive (`snapshot` in `buil
 
 Everything is preset in `exam.conf`: the exam address, allowed hosts, exam and proctor app, Wi-Fi, keyboard layout, zoom, and whether virtual machines are refused. **`EXAM_URL` is a placeholder (`https://example.com/`). Set it before use.**
 
+## The student's details
+
+The image is the same on every stick. The burning app writes each student's details to the stick itself, outside the image, so the image's signature still holds. Nothing is asked at start: no user, password, language or network.
+
+Name the details that the test address needs in `exam.conf`:
+
+```
+EXAM_URL=https://exam.example.org/start?student={student_id}
+```
+
+- Any detail on the stick can be named. It is percent-encoded and can only be used after the host part.
+- If a named detail is missing or the block is damaged, the student sees a message to call the invigilator, and no exam opens.
+- If the address names none, it opens as it is, also from a stick without a student.
+- Apps from the `apps` folder can read the checked details in `/run/exam/student.json`.
+
+**These details are not proof of identity.** Anyone holding the stick can read and change them. They cannot change the exam address, the allowed hosts, the apps or the lockdown, but they can name another student. The student proves who they are by signing in on the exam page or app.
+
+To save typing, the address can carry the student's email if the sign-in page accepts one, for example `?email={email}`. Never put a password or sign-in token on a stick. The sign-in server must be the host in `EXAM_URL` or be listed in `ALLOWED_HOSTS`. The browser forgets everything when the PC is switched off.
+
+Format, for the burning app: the last 1,048,576 bytes of the disk, counted from its size rounded down to a multiple of 4096. The first line is `EXAM-STUDENT 1`, the second the length of the JSON in bytes, the third the SHA-256 of the JSON in lower-case hex. Then comes the JSON, one flat object of strings with at least `student_id`, then zero bytes. All zeros means no student. `student-details` lists the exact limits.
+
 ## Allowed hosts
 
 Only the host in `EXAM_URL` and the names in `ALLOWED_HOSTS` can be reached, by every program the student's session runs. Every other name fails to look up, and every other address is refused by the firewall. List every host the apps need, including sign-in, storage, fonts and video, or those parts will fail.
 
 - Allowing `example.org` also lets apps look up its subdomains. The built-in browser is stricter: it only opens exact names, or subdomains if you write `*.example.org`.
 - If an allowed host shares its address with other sites, as large content networks do, the firewall alone cannot tell them apart. Those sites still cannot be looked up by name.
-- The system clock may also contact `ntp.ubuntu.com`.
+- The system clock may also contact `debian.pool.ntp.org`.
 
 ## Put it on a USB stick
 
@@ -42,7 +63,9 @@ This erases the stick. In Rufus on Windows, pick the ISO and choose "DD image" m
 
 1. Put the app's `.deb` file in `apps/`.
 2. Add `apps/NAME.launch`, a small script that starts it, for example `exec /opt/myapp/myapp`.
-3. In `exam.conf`, set `EXAM_APP` to the app shown on screen and `PROCTOR_APP` to the one that runs beside it. Then run a full build.
+3. In `exam.conf`, set `EXAM_APP` to the app shown on screen and `PROCTOR_APP` to the one that runs beside it. Then run a full build. The build stops if either app is not in `apps/`.
+
+With both set, they open by themselves at every start.
 
 The proctor app is started again within a few seconds if it stops. The exam does not open if the proctor app is missing from the stick, but it does stay open while a stopped proctor app restarts. Only one window shows at a time, so a proctor app with its own window would cover the exam or be covered by it.
 
@@ -55,7 +78,8 @@ Every pull request runs all of these on GitHub:
 | Test | What makes it fail |
 |---|---|
 | **Boots fast** (critical), `test/boot_time.py` | Any of 3 starts takes more than 5 seconds |
-| Lockdown, `test/lockdown_test.py`, with Secure Boot and with old-style BIOS | Any escape works: 20 shortcuts, leaving the exam site, internal disk, unlisted hosts, admin rights, login prompts |
+| Lockdown, `test/lockdown_test.py`, with Secure Boot and with old-style BIOS | Any escape works: 20 shortcuts, leaving the exam site, internal disk, unlisted hosts, admin rights, login prompts, first-start questions |
+| No exam without a student | The exam opens from a stick without the details its address names |
 | Virtual machine refusal | The image opens the exam in a virtual machine |
 | Unit tests, `test/unit_test.py` | Settings, page rules, proctor restart or shipped defaults change behaviour |
 
@@ -96,8 +120,8 @@ About 205 MB is read from the stick before the exam page shows. By arithmetic al
 
 **Hardware**
 - 64-bit Intel and AMD PCs only. No Windows-on-ARM laptops and no Apple Silicon Macs.
-- Drivers are what Ubuntu's kernel and firmware packages include. NVIDIA cards use the open driver. A few Wi-Fi chips that need separately built drivers will not work. This is broad, but not the same as Windows.
-- The Secure Boot signature uses Microsoft's 2011 certificate, like Ubuntu 26.04's own media. A new PC that trusts only the 2023 certificate will refuse it until Ubuntu ships a newer one. Some PCs also need "allow Microsoft third-party CA" switched on.
+- Drivers are what Debian's kernel and the firmware in `packages.txt` include. Both come from Debian's backports, which are newer but get security fixes on a best-effort basis (`newer-drivers.pref`). NVIDIA cards use the open driver. A few Wi-Fi chips that need separately built drivers will not work. This is broad, but not the same as Windows.
+- The boot loader is signed with Microsoft's 2011 and 2023 certificates, so PCs that trust either can start it with Secure Boot on. Some PCs need "allow Microsoft third-party CA" switched on.
 - Changing Secure Boot or boot settings can make Windows ask for a BitLocker recovery key. Students should have theirs before exam day.
 
 **Features**
@@ -108,6 +132,7 @@ About 205 MB is read from the stick before the exam page shows. By arithmetic al
 
 ## Why these parts
 
-- `dracut` live start, Ubuntu 26.04's default start-up system. Ubuntu's `casper` live system was avoided because it depends on `sudo`.
+- Debian 13, because it started as fast as Ubuntu 26.04 in our tests, its image is smaller, and its boot loader is also signed with Microsoft's newer certificate.
+- Our own small first stage (`early/init`), because the usual ones look at every device first and are slower.
 - `cage`, a display program that shows exactly one app and ignores console switching unless told otherwise.
-- A small WebKitGTK browser, because Ubuntu offers Firefox and Chromium only as snaps, which are not covered by the dated archive.
+- A small WebKitGTK browser, because it shows one page and nothing else.
