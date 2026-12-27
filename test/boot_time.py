@@ -55,7 +55,9 @@ lines = [f"| Start | PC firmware (not counted) | Boot loader | Linux to exam pag
          "|---|---|---|---|---|"]
 lines += [f"| {n} | {row[0]:.2f} s | {row[1]:.2f} s | {row[2]:.2f} s | **{row[3]:.2f} s** |"
           for n, row in enumerate(rows, 1)]
-report = "\n".join(lines)
+# GitHub hands out faster and slower processors, so a time means little without this.
+processor = re.search(r"model name\s*: (.*)", pathlib.Path("/proc/cpuinfo").read_text(encoding="utf-8"))
+report = "\n".join(lines) + f"\n\nProcessor: {processor[1] if processor else 'unknown'}"
 print(report)
 if "GITHUB_STEP_SUMMARY" in os.environ:
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as handle:

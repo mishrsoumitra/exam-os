@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        base: [ubuntu, trixie, forky]
+        base: [ubuntu, trixie, trixie-backports, forky]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -52,8 +52,37 @@ jobs:
             mksquashfs $r build/s.img -noappend -comp zstd -Xcompression-level 19 -b 256K -quiet -no-progress -e usr/lib/firmware usr/lib/modules > /dev/null
             echo SIZE ${{ matrix.base }} system without drivers, packed MB \$((\$(stat -c %s build/s.img)/1000000)); rm build/s.img"
           for f in shimx64 grubx64; do echo "== $f"; sbverify --list build/bootfiles/$f.efi | grep -E 'issuer|subject'; done; sbverify --list build/bootfiles/vmlinuz | grep issuer
-      - name: Boot time
-        run: python3 test/boot_time.py out/exam-os.iso results/boot --starts 5
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: iso-${{ matrix.base }}
+          path: out/exam-os.iso
+          compression-level: 0
+          retention-days: 1
       - name: Lockdown
-        if: success() || failure()
         run: python3 test/lockdown_test.py out/exam-os.iso results/lock | grep -E '^(PASS|FAIL|All)'
+  same-machine:
+    needs: boot
+    if: always()
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2, 3]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends qemu-system-x86 ovmf mtools dosfstools > /dev/null
+          sudo chmod 666 /dev/kvm
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          path: isos
+      - name: Boot time
+        run: |
+          for d in isos/iso-*; do
+            echo "BASE ${d#isos/iso-}"
+            python3 test/boot_time.py $d/exam-os.iso results/${d#isos/iso-} --starts 5 | sed "s/^/${d#isos\/iso-} /" || true
+          done

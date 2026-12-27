@@ -56,11 +56,12 @@ tries=0
 until find_stick '/sys/block/sd* /sys/block/mmcblk*'; do
   tries=$((tries + 1))
   # USB sticks need only the drivers above. Card readers need their own.
-  [ $((tries % 10)) = 5 ] && load_drivers
+  # In the background, because some of those answer slowly.
+  [ $((tries % 25)) = 10 ] && load_drivers &
   # An empty DVD drive can answer slowly, so look there last.
-  [ $((tries % 50)) = 49 ] && find_stick '/sys/block/sr*' && break
-  [ "$tries" -lt 600 ] || fail 'The exam USB stick could not be read.'
-  sleep 0.05
+  [ $((tries % 125)) = 124 ] && find_stick '/sys/block/sr*' && break
+  [ "$tries" -lt 1500 ] || fail 'The exam USB stick could not be read.'
+  sleep 0.02
 done
 echo "exam-init: found $disk"
 
@@ -78,18 +79,8 @@ mkdir "$live/changes/upper" "$live/changes/work"
 mount -t overlay -o "lowerdir=$live/system,upperdir=$live/changes/upper,workdir=$live/changes/work" exam /new ||
   fail 'The exam system could not be started.'
 
-# In the background, read everything the start needs in one sweep, which is the
-# fastest way to read a stick. build.sh put those files first in the system
-# image. Then unpack the browser's files on all processor cores.
-(
-  dd if="$live/live/LiveOS/squashfs.img" bs=1M count="$(cat "$live/live/LiveOS/start-size")"
-  echo 'exam-init: start-up files read' > /dev/kmsg
-  cd "$live/system" && xargs -P 4 -n 6 cat < usr/lib/exam-kiosk/preload
-  echo 'exam-init: browser unpacked' > /dev/kmsg
-) > /dev/null 2>&1 &
-
 echo 'exam-init: starting the system'
 for dir in dev proc sys run; do
   mount -o move "/$dir" "/new/$dir"
 done
-exec switch_root /new /sbin/init
+exec switch_root /new /usr/lib/exam-kiosk/first

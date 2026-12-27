@@ -1,10 +1,11 @@
 #!/bin/bash
 # experiment/debian.sh SUITE: turns this checkout into a Debian build.
 set -euo pipefail
-suite=$1
-python3 - "$suite" <<'P'
+suite=${1%%-*}
+backports=$([[ $1 == *-backports ]] && echo yes || true)
+python3 - "$suite" "$backports" <<'P'
 import re,sys
-suite=sys.argv[1]
+suite=sys.argv[1]; bpo=sys.argv[2]
 def e(p,*prs):
     s=open(p).read()
     for a,b in prs:
@@ -14,11 +15,12 @@ s=open('build.sh').read()
 s=s.replace('suite=resolute','suite='+suite).replace('mirror=https://snapshot.ubuntu.com/ubuntu/$snapshot','mirror=https://deb.debian.org/debian')
 s=s.replace('--components=main,universe','--components=main,non-free-firmware').replace('ubuntu-archive-keyring.gpg','debian-archive-keyring.gpg')
 i=s.index('    "deb $mirror $suite main universe"'); j=s.index('}\n',i)
-s=s[:i]+'    "deb $mirror $suite main non-free-firmware" \\\n    "deb https://security.debian.org/debian-security $suite-security main non-free-firmware"\n'+s[j:]
+s=s[:i]+'    "deb $mirror $suite main non-free-firmware" \\\n    "deb https://security.debian.org/debian-security $suite-security main non-free-firmware"'+(' \\\n    "deb $mirror $suite-backports main non-free-firmware"' if bpo else '')+'\n'+s[j:]
 open('build.sh','w').write(s)
 p=open('packages.txt').read()
 p=re.sub(r'(?m)^linux-image-generic$','linux-image-amd64',p)
 p=re.sub(r'(?m)^linux-firmware$','\n'.join('firmware-'+x for x in ('misc-nonfree','iwlwifi','realtek','atheros','mediatek','brcm80211','amd-graphics','intel-graphics','intel-misc','nvidia-graphics','sof-signed','libertas')),p)
+if bpo: p=re.sub(r'(?m)^(linux-image-amd64|firmware-\S+)$',r'\1/trixie-backports',p)
 open('packages.txt','w').write(p)
 s=open('customize.sh').read()
 s=s.replace('grub2-common libdevmapper1.02.1','grub2-common grub-common shim-helpers-amd64-signed libdevmapper1.02.1')

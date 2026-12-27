@@ -1,6 +1,11 @@
 [Unit]
 Description=Full-screen exam browser
-After=exam-config.service exam-dns.service systemd-logind.service dbus.socket
+# Start as soon as the services it needs are up, without waiting for the rest.
+DefaultDependencies=no
+Conflicts=shutdown.target
+Before=shutdown.target
+After=exam-config.service systemd-logind.service dbus.service
+After=systemd-tmpfiles-setup.service systemd-sysctl.service apparmor.service
 Wants=dbus.socket systemd-logind.service
 Requires=exam-config.service
 Wants=exam-dns.service

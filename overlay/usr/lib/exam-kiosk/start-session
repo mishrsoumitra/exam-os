@@ -36,12 +36,11 @@ wait_up_to() {
   shift
   until "$@"; do
     ((SECONDS < end)) || return 1
-    sleep 0.05
+    sleep 0.02
   done
 }
-if has_gpu && wait_up_to 5 real_driver; then
-  wait_up_to 30 connectors_reported || echo "no report of a screen connector" >&2
-fi
+has_gpu && wait_up_to 5 real_driver
+have_driver=$?
 
 here=/usr/lib/exam-kiosk
 program=$here/apps/$EXAM_APP
@@ -72,8 +71,16 @@ export WLR_RENDERER_ALLOW_SOFTWARE=1
 # there are none yet. They work as soon as they appear.
 export WLR_LIBINPUT_NO_DEVICES=1
 
-# cage only allows console switching with -s, so it is left out on purpose.
 # setpriv drops the capability a login session is given (the browser's sandbox
 # refuses to start with it) and stops the session from gaining privileges.
-exec setpriv --ambient-caps=-all --inh-caps=-all --no-new-privs \
-  cage -d -m last -- "$here/run-apps" "$program" "$proctor"
+unprivileged=(setpriv --ambient-caps=-all --inh-caps=-all --no-new-privs)
+
+# Load the browser while the screen is being set up.
+[[ $program == "$here/kiosk" ]] && "${unprivileged[@]}" "$program" --early &
+
+if ((have_driver == 0)); then
+  wait_up_to 30 connectors_reported || echo "no report of a screen connector" >&2
+fi
+
+# cage only allows console switching with -s, so it is left out on purpose.
+exec "${unprivileged[@]}" cage -d -m last -- "$here/run-apps" "$program" "$proctor"

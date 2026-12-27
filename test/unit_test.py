@@ -214,11 +214,12 @@ class Shipped(unittest.TestCase):
         text = (ROOT / "early/init").read_text(encoding="utf-8")
         code = [line for line in text.splitlines()[1:] if not line.startswith("#")]
         self.assertNotRegex("\n".join(code), r"\b(sh|ash|setsid|getty|login)\b")
-        self.assertTrue(code[-1].startswith("exec switch_root "))
+        self.assertTrue(code[-1].startswith("exec switch_root /new /usr/lib/exam-kiosk/first"))
 
     def test_console_switching_stays_off(self):
-        command = (KIOSK / "start-session").read_text(encoding="utf-8").split("exec setpriv")[1]
-        self.assertIn("--no-new-privs", command)
+        script = (KIOSK / "start-session").read_text(encoding="utf-8")
+        self.assertRegex(script, r"\nunprivileged=\(setpriv .*--no-new-privs\)\n")
+        command = script.split('\nexec "${unprivileged[@]}" ')[1]
         self.assertNotRegex(command, r"cage\b.* -\w*s\b.* --")
 
     def test_no_extra_ways_in(self):
