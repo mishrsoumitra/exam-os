@@ -14,14 +14,16 @@ EARLY = "/run/user/%d/exam-early" % os.getuid()
 
 
 def hand_over(path=EARLY):
-    """Gives the screen's name to the early process. Returns once that has ended."""
+    """Gives the screen to the early process, or the reason why the exam must not
+    open. Returns once that process has ended."""
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as early:
         try:
             early.connect(path)
-            early.sendall(os.environ["WAYLAND_DISPLAY"].encode())
+            names = ("WAYLAND_DISPLAY", "EXAM_ERROR")
+            early.sendall("\0".join(os.environ.get(name, "") for name in names).encode())
             early.shutdown(socket.SHUT_WR)
             return early.recv(1) == b""
-        except (OSError, KeyError):
+        except OSError:
             return False
 
 
@@ -325,7 +327,7 @@ def main():
         listener.close()
         os.unlink(EARLY)
         with waiting.makefile("r") as message:
-            os.environ["WAYLAND_DISPLAY"] = message.read()
+            os.environ["WAYLAND_DISPLAY"], os.environ["EXAM_ERROR"] = message.read().split("\0")
         # The toolkit looked for a screen when it was loaded, too early to find one.
         if Gdk.Display.open(os.environ["WAYLAND_DISPLAY"]) is None:
             return 1
