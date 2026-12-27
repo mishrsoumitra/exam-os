@@ -195,6 +195,11 @@ class Student(unittest.TestCase):
                         {"student_id": "S-2", "name": "क्\u200dष = \"x\""}):
             self.assertEqual(student_details.parse(self.block(details)), details)
 
+    def test_sample_from_the_burning_app(self):
+        # The same file is in the burning app's repository, as docs/sample-block.bin.
+        details = student_details.parse((ROOT / "test/sample-block.bin").read_bytes())
+        self.assertEqual(details["student_id"], "S-0001")
+
     def test_no_student(self):
         for empty in (b"", bytes(65536)):
             self.assertEqual(student_details.parse(empty), {})

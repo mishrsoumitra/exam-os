@@ -41,7 +41,9 @@ EXAM_URL=https://exam.example.org/start?student={student_id}
 - If the address names none, it opens as it is, also from a stick without a student.
 - Apps from the `apps` folder can read the checked details in `/run/exam/student.json`.
 
-**These details are not proof of identity.** Anyone holding the stick can read and change them. They cannot change the exam address, the allowed hosts, the apps or the lockdown, but they can name another student. The exam server or the invigilator must confirm who is sitting there.
+**These details are not proof of identity.** Anyone holding the stick can read and change them. They cannot change the exam address, the allowed hosts, the apps or the lockdown, but they can name another student. The student proves who they are by signing in on the exam page or app.
+
+To save typing, the address can carry the student's email if the sign-in page accepts one, for example `?email={email}`. Never put a password or sign-in token on a stick. The sign-in server must be the host in `EXAM_URL` or be listed in `ALLOWED_HOSTS`. The browser forgets everything when the PC is switched off.
 
 Format, for the burning app: the last 1,048,576 bytes of the disk, counted from its size rounded down to a multiple of 4096. The first line is `EXAM-STUDENT 1`, the second the length of the JSON in bytes, the third the SHA-256 of the JSON in lower-case hex. Then comes the JSON, one flat object of strings with at least `student_id`, then zero bytes. All zeros means no student. `student-details` lists the exact limits.
 
