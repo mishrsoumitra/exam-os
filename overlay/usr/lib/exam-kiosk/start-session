@@ -16,14 +16,25 @@ real_driver() {
   local card driver
   for card in /sys/class/drm/card*/device/driver; do
     driver=$(readlink "$card")
-    [[ ${driver##*/} == simple-framebuffer || ${driver##*/} == *-framebuffer ]] || return 0
+    [[ ${driver##*/} == *-framebuffer ]] && continue
+    card_is_settled "${card%/device/driver}" && return 0
   done
   return 1
 }
+# The real driver often takes over the firmware framebuffer's device number. The
+# device manager, udev, reports the old one's removal a moment later, and cage
+# would take that for the loss of its screen and stop. udev handles events for
+# one device number in order, so once its record describes the new card, the
+# removal has been reported.
+card_is_settled() {
+  local record
+  record=/run/udev/data/c$(<"$1/dev")
+  [[ -r $record ]] && record=$(<"$record") && [[ $record == *ID_PATH=* && $record != *ID_PATH=*simple-framebuffer* ]]
+}
 if has_gpu; then
-  for ((i = 0; i < 50; i++)); do
+  for ((i = 0; i < 100; i++)); do
     real_driver && break
-    sleep 0.1
+    sleep 0.05
   done
 fi
 
@@ -52,6 +63,9 @@ if ((${#render_nodes[@]} == 0)); then
   export WLR_RENDERER=pixman GSK_RENDERER=cairo GDK_DISABLE=gl,vulkan EXAM_SOFTWARE_RENDERING=1
 fi
 export WLR_RENDERER_ALLOW_SOFTWARE=1
+# The keyboard and mouse may be found a moment later. Without this, cage stops if
+# there are none yet. They work as soon as they appear.
+export WLR_LIBINPUT_NO_DEVICES=1
 
 # cage only allows console switching with -s, so it is left out on purpose.
 # setpriv drops the capability a login session is given (the browser's sandbox
