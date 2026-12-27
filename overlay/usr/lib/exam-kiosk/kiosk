@@ -1,16 +1,5 @@
 #!/usr/bin/python3 -I
-<<<<<<< HEAD
-"""One full-screen web page, limited to the exam's hosts, with no browser UI."""
-import contextlib
-import json
-import os
-import re
-import sys
-import time
-from urllib.parse import quote, urlsplit
-=======
 """One full-screen web page, limited to the exam's hosts, with no browser UI.
->>>>>>> origin/student-details
 
 Loading the browser takes a while, so start-session runs "kiosk --early" before
 the screen is ready. The screen manager then runs plain "kiosk", which hands its
@@ -36,9 +25,10 @@ def hand_over(path=EARLY):
             return False
 
 
-if __name__ == "__main__" and "--early" not in sys.argv and hand_over():
+if __name__ == "__main__" and len(sys.argv) == 1 and hand_over():
     sys.exit(1)
 
+import contextlib  # noqa: E402
 import json  # noqa: E402
 import re  # noqa: E402
 import time  # noqa: E402
@@ -405,6 +395,8 @@ class Kiosk(Gtk.Application):
 
 
 def main():
+    if "--hardware-notice" in sys.argv:
+        return HardwareNotice(read_text(HARDWARE_PROBLEMS)).run(None)
     if "--early" in sys.argv:
         for name in ("Settings", "NetworkSession", "WebView"):
             getattr(WebKit, name)
@@ -420,10 +412,4 @@ def main():
 
 
 if __name__ == "__main__":
-<<<<<<< HEAD
-    if sys.argv[1:] == ["--hardware-notice"]:
-        sys.exit(HardwareNotice(read_text(HARDWARE_PROBLEMS)).run(None))
-    sys.exit(Kiosk(read_config(CONFIG)).run(None))
-=======
     sys.exit(main())
->>>>>>> origin/student-details
