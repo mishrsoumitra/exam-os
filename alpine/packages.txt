@@ -42,3 +42,4 @@ py3-gobject3
 gtk4.0
 webkit2gtk-6.0
 glib-networking
+gst-plugins-good

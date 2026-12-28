@@ -114,6 +114,7 @@ find "$root" -xdev -perm /6000 -type f -print -exec chmod ug-s {} +
 if [[ ${LEAN:-} == yes ]]; then "$here/lean.py" "$root" "$debian/rootfs"; fi
 
 # The same lists as customize.sh makes: files every start needs, in order of use.
+# Without libLLVM (189 MB): every start opens it here, but uses little of it.
 mount --bind /dev "$root/dev"
 trap 'umount "$root/dev" 2>/dev/null || true' EXIT
 in_new /bin/bash -euo pipefail << 'EOF'
@@ -129,7 +130,7 @@ with_libraries() {
 tidy() {
   while read -r file; do
     [[ ! -f $file ]] || readlink -f "$file"
-  done | grep -v 'libicudata' | sed 's,^/,,' | awk '!seen[$0]++'
+  done | grep -vE 'libicudata|libLLVM' | sed 's,^/,,' | awk '!seen[$0]++'
 }
 {
   with_libraries /usr/bin/cage "$(readlink -f /usr/bin/python3)" /usr/lib/python3*/site-packages/gi/_gi.*.so

@@ -12,7 +12,7 @@ import subprocess
 import sys
 
 root, debian = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
-PROGRAMS = """bash busybox bbsuid coreutils kmod python3 python3.\\d+ cage bwrap xdg-dbus-proxy setpriv dbus-daemon seatd nft
+PROGRAMS = """env bash busybox bbsuid coreutils kmod python3 python3.\\d+ cage bwrap xdg-dbus-proxy setpriv dbus-daemon seatd nft
 dnsmasq NetworkManager wpa_supplicant udevd udevadm ip ss pipewire.* wireplumber wpctl pw-.* spa-.* aplay arecord amixer alsactl find xargs
 glib-compile-schemas fc-cache fc-match ldconfig depmod""".split()
 # Loaded by name while running, so no program lists them.
@@ -20,7 +20,7 @@ BY_NAME = r"lib(EGL|GLESv2|GLX|GL|gbm|wayland-egl|wayland-cursor|gtk-4|webkitgtk
 JUNK = """usr/lib/python3*/ensurepip usr/lib/python3*/idlelib usr/lib/python3*/test usr/lib/python3*/tkinter usr/lib/python3*/turtledemo
 usr/lib/python3*/pydoc_data usr/lib/python3*/lib2to3 usr/share/iso-codes usr/share/xml/iso-codes usr/share/directfb* usr/share/hwdata/pci.ids
 usr/share/gtk-4.0/emoji usr/lib/gtk-3.0 usr/share/gir-1.0 usr/share/man usr/share/doc usr/share/bash-completion usr/include usr/lib/apk lib/apk var/cache/apk
-usr/share/apk usr/lib/libflite* usr/lib/cmake usr/lib/pkgconfig usr/libexec/webkitgtk-6.0/MiniBrowser usr/lib/udev/hwdb.d""".split()
+usr/share/apk usr/lib/cmake usr/lib/pkgconfig usr/libexec/webkitgtk-6.0/MiniBrowser usr/lib/udev/hwdb.d""".split()
 
 
 def is_program(path):

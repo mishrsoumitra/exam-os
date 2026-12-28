@@ -2,6 +2,7 @@
 # alpine/debian-build.sh DEBIAN_BUILD NEW_BUILD: packs the Debian system the same way, to compare
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd) debian=$1 build=$2
+compression=${COMPRESSION:?}
 export SOURCE_DATE_EPOCH=1798243200
 mkdir -p "$build"; mv "$debian/rootfs" "$debian/bootfiles" "$build/"
 root=$(realpath "$build/rootfs")
