@@ -17,11 +17,10 @@ def system(root):
         if key == "firmware": names.setdefault(value, module)
     files = [str(p) for p in (kernel / "kernel").rglob("*.ko*")]
     for start in range(0, len(files), 200):
-        for path in files[start:start + 200]: pass
         out = subprocess.run(["modinfo", "-0", *files[start:start + 200]], capture_output=True).stdout.decode(errors="replace")
         module = ""
         for field in out.split("\0"):
-            key, _, value = field.partition(":")
+            key, _, value = field.partition(":" if ":" in field.split("=")[0] else "=")
             if key.strip() == "filename": module = pathlib.Path(value.strip()).name.split(".ko")[0]
             if key.strip() == "firmware": names.setdefault(value.strip(), module)
     fw = pathlib.Path(root) / "usr/lib/firmware"

@@ -6,7 +6,7 @@ echo "Server = https://archive.archlinux.org/repos/$date/\$repo/os/\$arch" > /et
 pacman-key --init >/dev/null 2>&1; pacman-key --populate archlinux >/dev/null 2>&1
 # The container may be newer or older than the dated copy; the keys must match it.
 pacman -Syy --noconfirm archlinux-keyring >/dev/null
-mkdir -p /w/root/{var/lib/pacman,proc,dev,sys}
+mkdir -p /tmp/pkg /w/root/{var/lib/pacman,proc,dev,sys}
 mount -t proc proc /w/root/proc; mount --bind /dev /w/root/dev
 mapfile -t list < <(grep -v '^#' /src/bases/arch.txt)
 pacman -r /w/root --cachedir /tmp/pkg -Sy --noconfirm --disable-sandbox "${list[@]}" > /w/pacman.log 2>&1 || { tail -40 /w/pacman.log; exit 1; }

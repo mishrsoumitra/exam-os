@@ -2,7 +2,7 @@
 # Runs in a Fedora container. /w/root becomes the system, /w/boot the boot files.
 set -euxo pipefail
 release=$(rpm -E %fedora)
-dnf -q -y install cpio grub2-tools-minimal findutils xz zstd kmod >/dev/null
+dnf -q -y install cpio grub2-tools findutils xz zstd kmod >/dev/null
 opts=(-y --installroot=/w/root --use-host-config --releasever="$release" --setopt=install_weak_deps=False --setopt=tsflags=nodocs
   --setopt=keepcache=False --exclude='*cjk*')
 mkdir -p /w/root/{proc,dev,sys,etc}
