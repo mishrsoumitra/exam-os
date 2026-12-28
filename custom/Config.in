@@ -1,0 +1,8 @@
+config BR2_PACKAGE_EXAM_OS
+	bool "exam-os"
+	default y
+	select BR2_PACKAGE_BLUEZ5_UTILS_HEADERS
+	help
+	  Settings that Buildroot has no question for. The hardware
+	  check talks to Bluetooth adapters from Python, and Python
+	  only learns how if these headers are there when it is built.

@@ -1,0 +1,95 @@
+# Builds the exam system's programs from source with Buildroot. Takes hours, so it
+# only runs when their list changes. image.yml makes images from the result.
+name: Custom programs
+on:
+  push:
+    branches: [claude/project-thread-15jgc0]
+    paths: [.github/workflows/programs.yml, custom/exam_defconfig, custom/Config.in, custom/external.*]
+permissions:
+  contents: read
+env:
+  # Branch 2026.11.x, 2026-12-23
+  BUILDROOT: d315b345a1b68487e7ebac9fb7be0949d57ec327
+jobs:
+  base:
+    name: Everything except the browser engine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - &space
+        name: Make room and fetch Buildroot
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /usr/share/swift /usr/local/share/boost
+          sudo mkdir -p /opt/br && sudo chown "$USER" /opt/br && mkdir -p ~/ccache ~/dl
+          git init -q /opt/br/buildroot && cd /opt/br/buildroot
+          git fetch -q --depth 1 https://gitlab.com/buildroot.org/buildroot.git "$BUILDROOT" && git checkout -q FETCH_HEAD
+          cp -r "$GITHUB_WORKSPACE/custom" /opt/br/custom
+          grep -m1 'model name' /proc/cpuinfo; df -h /
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with: {path: "~/ccache", key: "ccache-base-${{ github.run_id }}", restore-keys: ccache-base-}
+      - name: Build
+        run: |
+          cd /opt/br/buildroot
+          make -s BR2_EXTERNAL=/opt/br/custom O=/opt/br/out BR2_DEFCONFIG=/opt/br/custom/exam_defconfig defconfig
+          cd /opt/br/out
+          start=$SECONDS
+          # The browser engine is built in the next job, with everything it needs already there.
+          todo=$(make -s show-targets | tr ' ' '\n' | grep -vxE 'webkitgtk|rootfs-.*|host-.*' | tr '\n' ' ')
+          echo "TODO $todo"
+          timeout 330m make $todo webkitgtk-depends > ../base.log 2>&1 || { grep -a '>>>' ../base.log | tail -3; tail -80 ../base.log; exit 1; }
+          echo "BASE BUILD $(( (SECONDS - start) / 60 )) minutes"; du -sh /opt/br/out ~/dl ~/ccache; df -h /
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        if: always()
+        with: {path: "~/ccache", key: "ccache-base-${{ github.run_id }}"}
+      - name: Pack
+        run: |
+          cd /opt/br
+          # Keep what says that a package is done. Its object files are not needed again.
+          find out/build -mindepth 2 -maxdepth 2 ! -name '.stamp_*' ! -name '.files-list*' ! -path '*/buildroot-config/*' -exec rm -rf {} + || true
+          tar -cf - out | zstd -q -T0 -6 -o "$GITHUB_WORKSPACE/base.tar.zst"; ls -l "$GITHUB_WORKSPACE/base.tar.zst"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with: {name: base, path: base.tar.zst, compression-level: 0, retention-days: 5}
+  browser:
+    name: Browser engine ${{ matrix.webkit }}
+    needs: base
+    runs-on: ubuntu-24.04
+    timeout-minutes: 358
+    strategy:
+      fail-fast: false
+      matrix:
+        # What Buildroot has, and the newest release
+        webkit: [2.52.4, 2.54.6]
+    steps:
+      - *checkout
+      - *space
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with: {name: base}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with: {path: "~/ccache", key: "ccache-${{ matrix.webkit }}-${{ github.run_id }}", restore-keys: "ccache-${{ matrix.webkit }}-"}
+      - name: Build
+        env:
+          WEBKIT: ${{ matrix.webkit }}
+        run: |
+          tar -C /opt/br -xf base.tar.zst && rm base.tar.zst
+          cd /opt/br/buildroot/package/webkitgtk
+          if ! grep -qx "WEBKITGTK_VERSION = $WEBKIT" webkitgtk.mk; then
+            sed -i "s/^WEBKITGTK_VERSION = .*/WEBKITGTK_VERSION = $WEBKIT/" webkitgtk.mk
+            curl -fsSL "https://webkitgtk.org/releases/webkitgtk-$WEBKIT.tar.xz.sums" | tee sums
+            echo "sha256  $(grep -i sha256 sums | grep -oE '[0-9a-f]{64}')  webkitgtk-$WEBKIT.tar.xz" >> webkitgtk.hash
+          fi
+          cd /opt/br/out
+          start=$SECONDS
+          timeout 325m make > ../browser.log 2>&1 || { grep -a -n -m5 -iE 'error:|CMake Error' -A6 ../browser.log; tail -60 ../browser.log; exit 1; }
+          echo "BROWSER BUILD $WEBKIT $(( (SECONDS - start) / 60 )) minutes"; ls -l images; df -h /
+          cp images/rootfs.tar "$GITHUB_WORKSPACE/" && make -s show-info > "$GITHUB_WORKSPACE/show-info.json" && cp .config "$GITHUB_WORKSPACE/buildroot.config"
+          cp host/x86_64-buildroot-linux-gnu/sysroot/usr/bin/getent "$GITHUB_WORKSPACE/"
+          cd "$GITHUB_WORKSPACE" && tar -cf - rootfs.tar getent show-info.json buildroot.config | zstd -q -T0 -10 -o programs.tar.zst
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        if: always()
+        with: {path: "~/ccache", key: "ccache-${{ matrix.webkit }}-${{ github.run_id }}"}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with: {name: "programs-${{ matrix.webkit }}", path: programs.tar.zst, compression-level: 0, retention-days: 14}
