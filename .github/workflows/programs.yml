@@ -4,9 +4,10 @@ name: Custom programs
 on:
   push:
     branches: [claude/project-thread-15jgc0]
-    paths: [.github/workflows/programs.yml, custom/exam_defconfig, custom/Config.in, custom/external.*]
+    paths: [.github/workflows/programs.yml, custom/exam_defconfig, custom/Config.in, custom/external.*, custom/Dockerfile, custom/resume-run]
 permissions:
   contents: read
+  actions: read
 env:
   # Branch 2026.11.x, 2026-12-23
   BUILDROOT: d315b345a1b68487e7ebac9fb7be0949d57ec327
@@ -28,30 +29,50 @@ jobs:
           git init -q /opt/br/buildroot && cd /opt/br/buildroot
           git fetch -q --depth 1 https://gitlab.com/buildroot.org/buildroot.git "$BUILDROOT" && git checkout -q FETCH_HEAD
           cp -r "$GITHUB_WORKSPACE/custom" /opt/br/custom
+          docker build -q -t br "$GITHUB_WORKSPACE/custom"
+          printf '#!/bin/bash\nexec docker run --rm --init -u "$(id -u):$(id -g)" -e HOME -v "$HOME:$HOME" -v /opt/br:/opt/br -w /opt/br/out br "$@"\n' > /opt/br/in && chmod +x /opt/br/in
+          mkdir -p /opt/br/out
           grep -m1 'model name' /proc/cpuinfo; df -h /
+      - id: ids
+        run: echo "resume=$(cat custom/resume-run 2>/dev/null)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with: {path: "~/ccache", key: "ccache-base-${{ github.run_id }}", restore-keys: ccache-base-}
+      # A failed run leaves the packages that it finished.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: steps.ids.outputs.resume
+        with: {name: base, run-id: "${{ steps.ids.outputs.resume }}", github-token: "${{ github.token }}"}
       - name: Build
         run: |
-          cd /opt/br/buildroot
-          make -s BR2_EXTERNAL=/opt/br/custom O=/opt/br/out BR2_DEFCONFIG=/opt/br/custom/exam_defconfig defconfig
-          cd /opt/br/out
+          [[ ! -e base.tar.zst ]] || { tar -C /opt/br -xf base.tar.zst && rm base.tar.zst; }
+          /opt/br/in make -s -C /opt/br/buildroot BR2_EXTERNAL=/opt/br/custom O=/opt/br/out BR2_DEFCONFIG=/opt/br/custom/exam_defconfig defconfig
           start=$SECONDS
           # The browser engine is built in the next job, with everything it needs already there.
-          todo=$(make -s show-targets | tr ' ' '\n' | grep -vxE 'webkitgtk|rootfs-.*|host-.*' | tr '\n' ' ')
-          echo "TODO $todo"
-          timeout 330m make $todo webkitgtk-depends > ../base.log 2>&1 || { grep -a '>>>' ../base.log | tail -3; tail -80 ../base.log; exit 1; }
+          todo=$(/opt/br/in make -s show-targets | tr ' ' '\n' | grep -vxE 'webkitgtk|rootfs-.*|host-.*' | tr '\n' ' ')
+          # Keep going after a failure, to see all that fails in one run.
+          # shellcheck disable=SC2086
+          timeout 330m /opt/br/in make -k $todo webkitgtk-depends > /opt/br/base.log 2>&1 || {
+            echo "FAILED PACKAGES"; grep -aE '^make.*\*\*\* \[' /opt/br/base.log
+            grep -anE '(^|[^-_a-z])error:|^FAILED:|ERROR:|Error [0-9]+$|undefined reference|No hash' /opt/br/base.log | head -60; tail -60 /opt/br/base.log; exit 1; }
           echo "BASE BUILD $(( (SECONDS - start) / 60 )) minutes"; du -sh /opt/br/out ~/dl ~/ccache; df -h /
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         if: always()
         with: {path: "~/ccache", key: "ccache-base-${{ github.run_id }}"}
       - name: Pack
+        if: always()
         run: |
           cd /opt/br
           # Keep what says that a package is done. Its object files are not needed again.
-          find out/build -mindepth 2 -maxdepth 2 ! -name '.stamp_*' ! -name '.files-list*' ! -path '*/buildroot-config/*' -exec rm -rf {} + || true
+          for dir in out/build/*/; do
+            [[ $dir == */buildroot-config/ ]] && continue
+            if [[ -e $dir.stamp_installed ]]; then
+              find "$dir" -mindepth 1 -maxdepth 1 ! -name '.stamp_*' ! -name '.files-list*' -exec rm -rf {} +
+            else
+              rm -rf "$dir"
+            fi
+          done
           tar -cf - out | zstd -q -T0 -6 -o "$GITHUB_WORKSPACE/base.tar.zst"; ls -l "$GITHUB_WORKSPACE/base.tar.zst"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
         with: {name: base, path: base.tar.zst, compression-level: 0, retention-days: 5}
   browser:
     name: Browser engine ${{ matrix.webkit }}
@@ -83,9 +104,9 @@ jobs:
           fi
           cd /opt/br/out
           start=$SECONDS
-          timeout 325m make > ../browser.log 2>&1 || { grep -a -n -m5 -iE 'error:|CMake Error' -A6 ../browser.log; tail -60 ../browser.log; exit 1; }
+          timeout 325m /opt/br/in make > ../browser.log 2>&1 || { grep -a -n -m5 -iE 'error:|CMake Error' -A6 ../browser.log; tail -60 ../browser.log; exit 1; }
           echo "BROWSER BUILD $WEBKIT $(( (SECONDS - start) / 60 )) minutes"; ls -l images; df -h /
-          cp images/rootfs.tar "$GITHUB_WORKSPACE/" && make -s show-info > "$GITHUB_WORKSPACE/show-info.json" && cp .config "$GITHUB_WORKSPACE/buildroot.config"
+          cp images/rootfs.tar "$GITHUB_WORKSPACE/" && /opt/br/in make -s show-info > "$GITHUB_WORKSPACE/show-info.json" && cp .config "$GITHUB_WORKSPACE/buildroot.config"
           cp host/x86_64-buildroot-linux-gnu/sysroot/usr/bin/getent "$GITHUB_WORKSPACE/"
           cd "$GITHUB_WORKSPACE" && tar -cf - rootfs.tar getent show-info.json buildroot.config | zstd -q -T0 -10 -o programs.tar.zst
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
