@@ -77,7 +77,6 @@ jobs:
         if: always()
         with: {name: "iso-${{ matrix.name }}-full", path: "*.iso", compression-level: 0, retention-days: 3}
       - name: Firmware against the Debian image
-        if: matrix.name == 'fedora'
         env: {GH_TOKEN: "${{ github.token }}"}
         run: |
           mkdir debian && gh run download 52375796650 -R "$GITHUB_REPOSITORY" -n rootfs -D debian
@@ -86,7 +85,11 @@ jobs:
           sudo find debian/rootfs/usr/share/fonts -name '*.ttf' | wc -l; sudo find /w/f/root/usr/share/fonts -name '*.[to]tf' | wc -l
       - name: Pack without what no laptop needs
         run: |
+          sudo python3 bases/trim.py debian/rootfs laptop > /dev/null
           sudo python3 bases/trim.py /w/s/root laptop
+          sudo python3 bases/match.py /w/s/root debian/rootfs /tmp/named-firmware
+          [ $NAME = arch ] || sudo bases/biggest.sh debian debian/rootfs
+          sudo bases/biggest.sh $NAME /w/s/root
           sudo bases/pack.sh /w/s/root /w/s/boot $NAME-careful zstd19 256K
           sudo bases/pack.sh /w/s/root /w/s/boot $NAME-careful-tight zstd22 1M
           sudo chown -R "$USER" ./*.iso; ls -l ./*.iso

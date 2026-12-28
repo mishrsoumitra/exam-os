@@ -60,3 +60,4 @@ nvidia-gpu-firmware
 nxpwireless-firmware
 realtek-firmware
 tiwilink-firmware
+/usr/lib64/girepository-1.0/cairo-1.0.typelib

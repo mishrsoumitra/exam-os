@@ -90,6 +90,7 @@ def intel_wifi(named):
 
 if "laptop" in options:
     named = modules()
+    pathlib.Path("/tmp/named-firmware").write_text("\n".join(sorted(named)))
     intel_wifi(named)
     before = size()
     for path in list((fw / "rtw89").glob("rtw*.bin")) + list((fw / "i915").glob("*.bin")):
@@ -105,7 +106,7 @@ if "laptop" in options:
     drop("nvidia/*/gsp/gsp-535*", base=fw)
     # programs that only install or translate
     drop("usr/share/locale/*", "usr/lib/udev/hwdb.d", "usr/bin/perl*", "usr/share/perl*", "usr/lib/x86_64-linux-gnu/perl*", "usr/bin/apt*", "usr/bin/dpkg*",
-         "usr/lib/apt", "usr/lib/dpkg", "usr/lib/x86_64-linux-gnu/libapt-*", "var/lib/dpkg", "var/lib/apt", "var/cache/*", "usr/include", "usr/share/bash-completion", "usr/lib/sysimage/rpm", "var/lib/pacman", "usr/share/i18n", "usr/share/zsh", "usr/share/licenses")
+         "usr/lib/perl5", "usr/share/licenses", "usr/lib/apt", "usr/lib/dpkg", "usr/lib/x86_64-linux-gnu/libapt-*", "var/lib/dpkg", "var/lib/apt", "var/cache/*", "usr/include", "usr/share/bash-completion", "usr/lib/sysimage/rpm", "var/lib/pacman", "usr/share/i18n", "usr/share/zsh", "usr/share/licenses")
     fonts = root / "usr/share/fonts"; before = size()
     good = re.compile(r"Noto(Sans|Serif)-(Regular|Bold|Italic|BoldItalic)|NotoSansMono-(Regular|Bold)|Noto(Sans|Serif|SansMono)(-Italic)?(\[.*\])?|NotoSans(Devanagari|Bengali|Tamil|Telugu|Kannada|Malayalam|Gujarati|Gurmukhi|Oriya|Arabic|Math|Symbols|Symbols2)(-Regular|-Bold|\[.*\])")
     for path in list(fonts.rglob("Noto*.[to]tf")):
