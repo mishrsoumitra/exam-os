@@ -8,7 +8,7 @@ fw=$root/usr/lib/firmware
 if [[ -d $fw ]]; then
   find "$fw" -type l \( -name '*.xz' -o -name '*.zst' \) | while read -r l; do
     t=$(readlink "$l"); t=${t%.xz}; t=${t%.zst}; n=${l%.xz}; n=${n%.zst}; unlink "$l"; ln -sf "$t" "$n"; done
-  find "$fw" -type f -name '*.xz' -print0 | xargs -0 -r -P4 -n50 xz -d
+  find "$fw" -type f -name '*.xz' -print0 | xargs -0 -r -P4 -n50 xz -df
   find "$fw" -type f -name '*.zst' -print0 | xargs -0 -r -P4 -n50 zstd -dq --rm
 fi
 for unused in share/man share/doc share/info share/gtk-doc share/help share/gir-1.0 include lib/pkgconfig lib/cmake lib64/pkgconfig lib64/cmake; do

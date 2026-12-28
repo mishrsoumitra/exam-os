@@ -5,66 +5,148 @@ on:
 permissions:
   contents: read
   actions: read
+concurrency:
+  group: bases
+  cancel-in-progress: true
 jobs:
-  build:
+  fetch:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        include:
+          - {name: fedora, image: "fedora:45"}
+          - {name: arch, image: "archlinux:latest"}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: false}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        id: cache
         with:
-          persist-credentials: false
+          path: ${{ matrix.name }}.tar.zst
+          key: raw-${{ matrix.name }}-${{ hashFiles(format('bases/{0}*', matrix.name)) }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo mkdir -p /w/{root,boot}
+          sudo docker run --rm --privileged -v "$PWD:/src:ro" -v /w:/w ${{ matrix.image }} bash /src/bases/${{ matrix.name }}-inside.sh
+          sudo tar -C /w -cf - root boot $(cd /w; ls -d busybox 2>/dev/null) | zstd -q -3 -T0 > ${{ matrix.name }}.tar.zst
+  build:
+    needs: fetch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [fedora, arch]
+    env: {NAME: "${{ matrix.name }}"}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: false}
       - run: |
           sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends mmdebstrap squashfs-tools xorriso mtools sbsigntool cpio zstd xz-utils qemu-system-x86 ovmf dosfstools > /dev/null; sudo chmod 666 /dev/kvm
-          sudo mkdir -p /w/f/{root,boot} /w/a/{root,boot}; df -h / /mnt
-      - name: Fedora
+          sudo mkdir -p /w/{f,a}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with: {path: fedora.tar.zst, key: "raw-fedora-${{ hashFiles('bases/fedora*') }}", fail-on-cache-miss: true}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        if: matrix.name == 'arch'
+        with: {path: arch.tar.zst, key: "raw-arch-${{ hashFiles('bases/arch*') }}", fail-on-cache-miss: true}
+      - name: Finish the system
         run: |
-          sudo docker run --rm --privileged -v "$PWD:/src:ro" -v /w/f:/w fedora:45 bash /src/bases/fedora-inside.sh
-          for f in shimx64 grubx64; do echo "== $f"; sudo sbverify --list /w/f/boot/$f.efi | grep -E 'signature|issuer'; done; sudo sbverify --list /w/f/boot/vmlinuz | grep -E 'signature|issuer'
+          sudo tar -C /w/f -xf fedora.tar.zst
+          for f in shimx64.efi grubx64.efi vmlinuz; do echo "== $f"; sudo sbverify --list /w/f/boot/$f | grep -E 'signature [0-9]|issuer:'; done
           sudo cp bases/esp-grub.cfg /w/f/boot/
           sudo SOURCE_DATE_EPOCH=1798243200 early/build.sh /w/f/root /w/f/busybox /w/f/boot/initrd.img
-          sudo bases/finish.sh /w/f/root /w/f/boot
-      - name: Arch, with Fedora's boot loader, kernel, drivers and firmware
-        if: success() || failure()
+          if [ $NAME = arch ]; then
+            sudo tar -C /w/a -xf arch.tar.zst
+            sudo cp -a /w/f/root/usr/lib/modules /w/f/root/usr/lib/firmware /w/a/root/usr/lib/
+            sudo sh -c 'cp /w/f/boot/*.efi /w/f/boot/*.img /w/f/boot/vmlinuz /w/f/boot/esp-grub.cfg /w/a/boot/'
+            sudo ln -s /w/a /w/s
+          else sudo ln -s /w/f /w/s; fi
+          sudo bases/finish.sh /w/s/root /w/s/boot
+          sed 's/\.[0-9]* MiB/000000/;s/\.[0-9]* KiB/000/;s/\.00 B//' /w/s/boot/packages.manifest | sort -rn | awk '{print "PKG "$0}' | head -60
+      - name: Pack with everything
         run: |
-          sudo docker run --rm --privileged -v "$PWD:/src:ro" -v /w/a:/w archlinux:latest bash /src/bases/arch-inside.sh
-          sudo cp -a /w/f/root/usr/lib/modules /w/f/root/usr/lib/firmware /w/a/root/usr/lib/
-          sudo sh -c 'cp /w/f/boot/*.efi /w/f/boot/*.img /w/f/boot/vmlinuz /w/f/boot/esp-grub.cfg /w/a/boot/'
-          sudo bases/finish.sh /w/a/root /w/a/boot
-      - name: Largest packages
-        if: success() || failure()
-        run: for b in f a; do echo "== $b $(wc -l < /w/$b/boot/packages.manifest) packages"; sed 's/\.[0-9]* MiB/000000/;s/\.[0-9]* KiB/000/;s/\.00 B//' /w/$b/boot/packages.manifest | sort -rn | head -40; done
-      - name: Hardware coverage against the Debian image
-        if: success() || failure()
+          sudo bases/pack.sh /w/s/root /w/s/boot $NAME-full zstd19 256K; sudo chown -R "$USER" ./*.iso
+      - name: Start it once
+        run: |
+          python3 test/lockdown_test.py $NAME-full.iso results/$NAME || true
+          echo "::group::log"; tail -c 90000 results/$NAME/journal.txt || tail -c 3000 results/$NAME/serial.log; echo "::endgroup::"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with: {name: "iso-${{ matrix.name }}-full", path: "*.iso", compression-level: 0, retention-days: 3}
+      - name: Firmware against the Debian image
+        if: matrix.name == 'fedora'
         env: {GH_TOKEN: "${{ github.token }}"}
         run: |
           mkdir debian && gh run download 52375796650 -R "$GITHUB_REPOSITORY" -n rootfs -D debian
-          sudo tar -C debian -xf debian/rootfs.tar.zst; sudo ls debian
-          sudo python3 bases/coverage.py debian/rootfs /w/f/root
-      - name: Pack with everything
-        if: success() || failure()
-        run: |
-          for b in f a; do name=fedora; [ $b = a ] && name=arch; sudo bases/pack.sh /w/$b/root /w/$b/boot $name-full zstd19 256K; done
-          sudo chown -R "$USER" ./*.iso
-      - name: Start both once
-        if: success() || failure()
-        run: |
-          for b in fedora arch; do
-            python3 test/lockdown_test.py $b-full.iso results/$b || true
-            echo "::group::$b log"; tail -c 60000 results/$b/journal.txt || tail -c 3000 results/$b/serial.log; echo "::endgroup::"
-          done
+          sudo tar -C debian -xf debian/rootfs.tar.zst
+          sudo python3 bases/coverage.py debian/rootfs /w/f/root | grep -E 'KERNELS|firmware'
+          sudo find debian/rootfs/usr/share/fonts -name '*.ttf' | wc -l; sudo find /w/f/root/usr/share/fonts -name '*.[to]tf' | wc -l
       - name: Pack without what no laptop needs
-        if: success() || failure()
         run: |
-          for b in f a; do name=fedora; [ $b = a ] && name=arch
-            echo "== $name"; sudo python3 bases/trim.py /w/$b/root laptop
-            sudo bases/pack.sh /w/$b/root /w/$b/boot $name-careful zstd19 256K
-            sudo bases/pack.sh /w/$b/root /w/$b/boot $name-careful-xz xz 1M
-          done
+          sudo python3 bases/trim.py /w/s/root laptop
+          sudo bases/pack.sh /w/s/root /w/s/boot $NAME-careful zstd19 256K
+          sudo bases/pack.sh /w/s/root /w/s/boot $NAME-careful-xz xz 1M
           sudo chown -R "$USER" ./*.iso; ls -l ./*.iso
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: always()
-        with: {name: isos, path: "*.iso", compression-level: 0, retention-days: 3}
+        with: {name: "iso-${{ matrix.name }}-careful", path: "*careful*.iso", compression-level: 0, retention-days: 3}
+  # Same machine for all, with the current Debian images as the control.
+  time:
+    needs: build
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: false}
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends qemu-system-x86 ovmf dosfstools > /dev/null
+          sudo chmod 666 /dev/kvm
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with: {pattern: "iso-*", merge-multiple: true}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with: {pattern: "iso-{now,careful,careful-xz}", merge-multiple: true, run-id: 52378942342, github-token: "${{ github.token }}"}
+      - run: |
+          mv now.iso debian-full.iso; mv careful.iso debian-careful.iso; mv careful-xz.iso debian-careful-xz.iso
+          for iso in {debian,fedora,arch}-{full,careful,careful-xz}; do
+            [[ -e $iso.iso ]] || continue
+            python3 test/boot_time.py "$iso.iso" "results/$iso" --starts 4 > log.txt 2>&1 || true
+            echo "TIME $iso $(grep -E '^\| [0-9]' log.txt | grep -oE '\*\*[0-9.]+' | tr -d '*' | tr '\n' ' ') $(grep -m1 -o 'Processor: .*' log.txt) $(grep '^FAILED' log.txt)"
+          done
+  checks:
+    needs: build
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        base: [fedora, arch]
+        size: [full, careful, careful-xz]
+    env: {ISO: "${{ matrix.base }}-${{ matrix.size }}"}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: false}
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends qemu-system-x86 ovmf dosfstools > /dev/null
+          sudo chmod 666 /dev/kvm
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with: {pattern: "iso-${{ matrix.base }}-*", merge-multiple: true}
+      - run: |
+          set -o pipefail
+          run() { local name=$1; shift; if "$@" > log.txt 2>&1; then echo "CHECK $ISO $name passed"; else echo "CHECK $ISO $name FAILED"; failed=1; grep -vE '^PASS' log.txt | tail -40; fi; }
+          run lockdown-secure-boot python3 test/lockdown_test.py $ISO.iso results/a
+          run lockdown-bios python3 test/lockdown_test.py $ISO.iso results/b --bios
+          run no-student python3 test/lockdown_test.py $ISO.iso results/c --no-student
+          for kind in healthy problems app; do run hardware-$kind python3 test/hardware_test.py $ISO-hw.iso results/$kind $kind; done
+          [[ -z ${failed:-} ]]
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
-        with: {name: results-first, path: "results/**/*.*g", retention-days: 7}
+        with: {name: "results-${{ matrix.base }}-${{ matrix.size }}", path: "results/**/*.*g", retention-days: 7}
