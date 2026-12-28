@@ -1,0 +1,2 @@
+# Debian has this file, and exam-kiosk refers to it.
+account required pam_unix.so

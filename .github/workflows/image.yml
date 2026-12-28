@@ -1,0 +1,128 @@
+# Makes images from the programs that programs.yml built, tests them, and times
+# them beside the Debian image on the same machines.
+name: Custom images
+on:
+  push:
+    branches: [claude/project-thread-15jgc0]
+    paths: [.github/workflows/image.yml, custom/assemble.sh, custom/inventory.sh, custom/overlay/**, custom/programs-run, overlay/**, test/**, size/**]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: custom-images
+  cancel-in-progress: true
+env:
+  # The unpacked Debian image of pull request 3
+  DEBIAN_RUN: 52375796650
+jobs:
+  pack:
+    name: Pack ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: debian, webkit: "", options: ""}
+          - {name: custom-same, webkit: 2.54.6, options: ""}
+          - {name: custom-smaller, webkit: 2.54.6, options: laptop}
+          - {name: custom-old-browser, webkit: 2.52.4, options: ""}
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - id: run
+        run: echo "programs=$(cat custom/programs-run)" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with: {name: rootfs, run-id: "${{ env.DEBIAN_RUN }}", github-token: "${{ github.token }}"}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: matrix.webkit
+        with: {name: "programs-${{ matrix.webkit }}", run-id: "${{ steps.run.outputs.programs }}", github-token: "${{ github.token }}"}
+      - name: Put together and pack
+        env:
+          NAME: ${{ matrix.name }}
+          WEBKIT: ${{ matrix.webkit }}
+          OPTIONS: ${{ matrix.options }}
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends squashfs-tools xorriso mtools sbsigntool cpio zstd xz-utils mmdebstrap libglib2.0-bin > /dev/null
+          mkdir debian build && sudo tar -C debian -xf rootfs.tar.zst && rm rootfs.tar.zst
+          if [[ $WEBKIT ]]; then
+            mkdir programs && sudo tar -C programs -xf programs.tar.zst
+            sudo custom/assemble.sh programs debian build
+            sudo custom/inventory.sh build/rootfs
+            for unit in build/rootfs/etc/systemd/system/*.wants/*; do echo "ENABLED ${unit#build/rootfs/etc/systemd/system/}"; done
+            sudo rm -rf debian
+          else
+            rmdir build && mv debian build
+          fi
+          # shellcheck disable=SC2086
+          sudo size/pack.sh "$NAME" zstd19 256K $OPTIONS
+          sudo chown -R "$USER" ./*.iso out; mv out/exam-os.iso "$NAME-hardware.iso"
+          mkdir -p shipped && sudo BUILD_DIR="$PWD/build" OUT_DIR="$PWD/shipped" EXAM_CONF="$PWD/exam.example.conf" ./build.sh iso > /dev/null
+          sudo chown -R "$USER" shipped; mv shipped/exam-os.iso "$NAME-shipped.iso"; ls -l ./*.iso
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with: {name: "iso-${{ matrix.name }}", path: "${{ matrix.name }}.iso", compression-level: 0, retention-days: 3}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with: {name: "more-${{ matrix.name }}", path: "${{ matrix.name }}-*.iso", compression-level: 0, retention-days: 3}
+  test:
+    name: Test ${{ matrix.name }}
+    needs: pack
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [custom-same, custom-smaller, custom-old-browser]
+    steps:
+      - *checkout
+      - &tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends qemu-system-x86 ovmf dosfstools > /dev/null
+          sudo chmod 666 /dev/kvm
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with: {pattern: "*-${{ matrix.name }}", merge-multiple: true}
+      - name: Lockdown, refusals and hardware check
+        env:
+          NAME: ${{ matrix.name }}
+        run: |
+          failed=
+          run() { echo "=== $1"; shift; "$@" || failed+=" [${*:2}]"; }
+          run lockdown python3 test/lockdown_test.py "$NAME.iso" results/secure-boot
+          run bios python3 test/lockdown_test.py "$NAME.iso" results/bios --bios
+          run refused python3 test/lockdown_test.py "$NAME-shipped.iso" results/refused --refused
+          run student python3 test/lockdown_test.py "$NAME.iso" results/no-student --no-student
+          for kind in healthy problems app; do
+            run "$kind" python3 test/hardware_test.py "$NAME-hardware.iso" "results/$kind" "$kind"
+          done
+          for log in results/*/journal.txt; do echo "::group::$log"; grep -aiE 'fail|error|warn|denied|not found|exam|hardware|cannot' "$log" | head -150; echo "::endgroup::"; done
+          for log in results/*/serial.log; do [[ -e ${log%serial.log}journal.txt ]] || { echo "$log"; tail -c 1500 "$log"; }; done
+          echo "TESTS $NAME failed:${failed:- none}"
+          [[ -z $failed ]]
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with: {name: "results-${{ matrix.name }}", path: "results/**/*.[plt][nox][gt]", retention-days: 14}
+  time:
+    name: Time all, machine ${{ matrix.machine }}
+    needs: pack
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - *checkout
+      - *tools
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with: {pattern: "iso-*", merge-multiple: true}
+      - run: |
+          for iso in debian custom-same custom-smaller custom-old-browser; do
+            [[ -e $iso.iso ]] || continue
+            python3 test/boot_time.py "$iso.iso" "results/$iso" --starts 4 > log.txt 2>&1 || true
+            echo "TIME $iso $(grep -E '^\| [0-9]' log.txt | grep -oE '\*\*[0-9.]+' | tr -d '*' | tr '\n' ' ') $(grep -m1 -o 'Processor: .*' log.txt) $(grep -a FAILED log.txt)"
+          done
