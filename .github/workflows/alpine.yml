@@ -8,19 +8,30 @@ permissions:
 concurrency:
   group: alpine
   cancel-in-progress: true
+env:
+  TOOLS: mmdebstrap debian-archive-keyring squashfs-tools xorriso mtools sbsigntool cpio zstd xz-utils qemu-system-x86 ovmf dosfstools
+  DEBIAN_RUN: 52375796650
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {name: alpine-same, trim: "", compression: "-comp zstd -Xcompression-level 19 -b 256K"}
+          - {name: debian-now, script: debian-build.sh, options: "-comp zstd -Xcompression-level 19 -b 256K"}
+          - {name: debian-careful, script: debian-build.sh, trim: laptop, options: "-comp zstd -Xcompression-level 19 -b 256K"}
+          - {name: alpine-same, script: build.sh, options: "-comp zstd -Xcompression-level 19 -b 256K"}
+          - {name: alpine-lean, script: build.sh, lean: "yes", options: "-comp zstd -Xcompression-level 19 -b 256K"}
+          - {name: alpine-careful, script: build.sh, lean: "yes", trim: laptop, options: "-comp zstd -Xcompression-level 19 -b 256K"}
+          - {name: alpine-careful-tight, script: build.sh, lean: "yes", trim: laptop, options: "-comp zstd -Xcompression-level 22 -b 1M"}
     name: ${{ matrix.name }}
     env:
       TRIM: ${{ matrix.trim }}
-      COMPRESSION: ${{ matrix.compression }}
+      LEAN: ${{ matrix.lean }}
+      COMPRESSION: ${{ matrix.options }}
+      BUILD_DIR: ${{ github.workspace }}/build
+      SNAPSHOT: 20261226T000000Z
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -29,26 +40,47 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: rootfs
-          run-id: 52375796650
+          run-id: ${{ env.DEBIAN_RUN }}
           github-token: ${{ github.token }}
       - name: Build
         run: |
-          (sudo apt-get update -q
-          sudo apt-get install -yq --no-install-recommends mmdebstrap squashfs-tools xorriso mtools sbsigntool cpio zstd xz-utils qemu-system-x86 ovmf dosfstools shellcheck) > /dev/null 2>&1
-          sudo chmod 666 /dev/kvm
-          shellcheck alpine/*.sh alpine/test/*.sh $(grep -lE '^#!/bin/(ba)?sh' alpine/overlay/usr/lib/exam-kiosk/*) || true
+          (sudo apt-get update -q; sudo apt-get install -yq --no-install-recommends $TOOLS shellcheck) > /dev/null 2>&1
+          shellcheck -S warning alpine/*.sh alpine/test/*.sh $(grep -lE '^#!/bin/(ba)?sh' alpine/overlay/usr/lib/exam-kiosk/*) || true
           mkdir debian && sudo tar -C debian -xf rootfs.tar.zst && rm rootfs.tar.zst
-          sudo --preserve-env=TRIM,COMPRESSION alpine/build.sh debian build
-          sudo alpine/inventory.sh debian/rootfs build/rootfs
-      - run: |
+          sudo --preserve-env=TRIM,LEAN,COMPRESSION alpine/${{ matrix.script }} debian build
+          sudo --preserve-env=BUILD_DIR,SNAPSHOT OUT_DIR="$PWD/out" EXAM_CONF="$PWD/test/exam.conf" ./build.sh iso > /dev/null
+          echo "RESULT ${{ matrix.name }} $(stat -c %s out/exam-os.iso) bytes, start part $(cat build/bootfiles/start-size) MB"
           sudo tar -cf system.tar -C build squashfs.img bootfiles
-          sudo chown "$USER" system.tar
+          sudo mv out/exam-os.iso "${{ matrix.name }}.iso"
+          sudo chown "$USER" system.tar ./*.iso
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: system-${{ matrix.name }}
           path: system.tar
           compression-level: 0
-          retention-days: 3
+          retention-days: 2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: iso-${{ matrix.name }}
+          path: ${{ matrix.name }}.iso
+          compression-level: 0
+          retention-days: 2
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    needs: build
+    if: "!cancelled()"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: system-alpine-careful
+      - run: |
+          (sudo apt-get update -q; sudo apt-get install -yq --no-install-recommends squashfs-tools) > /dev/null 2>&1
+          tar -xf system.tar squashfs.img && sudo unsquashfs -q -d alpine-careful squashfs.img > /dev/null
+          sudo alpine/inventory.sh alpine-careful
   test:
     needs: build
     if: "!cancelled()"
@@ -57,8 +89,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        name: [alpine-same]
-        test: [boot, secure-boot, bios, refused, hardware-healthy, hardware-problems, hardware-app]
+        name: [alpine-lean, alpine-careful, alpine-careful-tight]
+        test: [secure-boot, bios, refused, hardware-healthy, hardware-problems, hardware-app]
     name: ${{ matrix.name }} ${{ matrix.test }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -68,10 +100,67 @@ jobs:
         with:
           name: system-${{ matrix.name }}
       - run: |
-          (sudo apt-get update -q
-          sudo apt-get install -yq --no-install-recommends mmdebstrap squashfs-tools xorriso mtools sbsigntool cpio zstd xz-utils qemu-system-x86 ovmf dosfstools) > /dev/null 2>&1
+          (sudo apt-get update -q; sudo apt-get install -yq --no-install-recommends $TOOLS) > /dev/null 2>&1
           sudo chmod 666 /dev/kvm
           mkdir build && sudo tar -C build -xf system.tar && rm system.tar
           sudo chown "$USER" build
       - name: Test
         run: alpine/run-tests.sh "$PWD/build" "${{ matrix.name }}" "${{ matrix.test }}"
+  time:
+    needs: build
+    if: "!cancelled()"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2, 3, 4, 5, 6]
+    name: time ${{ matrix.machine }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: iso-*
+          merge-multiple: true
+      - run: |
+          (sudo apt-get update -q; sudo apt-get install -yq --no-install-recommends qemu-system-x86 ovmf dosfstools) > /dev/null 2>&1
+          sudo chmod 666 /dev/kvm
+          for name in debian-now alpine-same alpine-lean debian-careful alpine-careful alpine-careful-tight; do
+            [[ -e $name.iso ]] || continue
+            python3 test/boot_time.py "$name.iso" "results/$name" --starts 3 > log.txt 2>&1 || true
+            echo "TIME $name $(grep -E '^\| [0-9]' log.txt | grep -oE '\*\*[0-9.]+' | tr -d '*' | tr '\n' ' ') $(grep -m1 -o 'Processor: .*' log.txt) $(grep -m1 FAILED log.txt)"
+          done
+  glibc-app:
+    needs: build
+    if: "!cancelled()"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: system-alpine-careful
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: rootfs
+          run-id: ${{ env.DEBIAN_RUN }}
+          github-token: ${{ github.token }}
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BUILD_DIR: ${{ github.workspace }}/build
+          SNAPSHOT: 20261226T000000Z
+        run: |
+          (sudo apt-get update -q; sudo apt-get install -yq --no-install-recommends $TOOLS) > /dev/null 2>&1
+          sudo chmod 666 /dev/kvm
+          mkdir build work debian && sudo tar -C build -xf system.tar && sudo tar -C debian -xf rootfs.tar.zst && rm system.tar rootfs.tar.zst
+          (cd work && sudo --preserve-env=GITHUB_TOKEN ../alpine/glibc-app.sh ../debian/rootfs ../build)
+          sudo --preserve-env=BUILD_DIR,SNAPSHOT OUT_DIR="$PWD/out" EXAM_CONF="$PWD/alpine/glibc-test.conf" ./build.sh iso > /dev/null
+          sudo chown -R "$USER" out
+          python3 alpine/glibc-test.py out/exam-os.iso results || failed=1
+          tail -c 6000 results/journal.txt || true
+          echo "PICTURE results/last.png"; base64 -w 4000 results/last.png; echo PICTURE-END
+          [[ -z ${failed:-} ]]

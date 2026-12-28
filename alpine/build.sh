@@ -17,7 +17,7 @@ docker run --rm -v "$root:/new" "alpine:${release#v}" sh -euc '
   for repo in main community; do echo "https://dl-cdn.alpinelinux.org/alpine/$0/$repo"; done > /tmp/repos
   mkdir -p /new/etc/apk; cp -r /etc/apk/keys /new/etc/apk/; cp /tmp/repos /new/etc/apk/repositories
   apk add -q --root /new --initdb --no-cache "$@"' "$release" "${packages[@]}"
-chroot "$root" apk info --no-network -v | sort > "$build/bootfiles/packages.manifest"
+chroot "$root" apk info --no-network -v 2>/dev/null | sort > "$build/bootfiles/packages.manifest"
 
 # Drivers, firmware and fonts are the Debian image's own, bit for bit.
 [[ -L $root/lib ]] || { echo "note: /lib and /usr/lib are separate here"; }
@@ -99,11 +99,19 @@ in_new adduser -D -u 1000 -s /sbin/nologin exam
 for group in seat render video audio; do in_new addgroup exam "$group"; done
 in_new passwd -l root > /dev/null 2>&1 || true
 in_new glib-compile-schemas /usr/share/glib-2.0/schemas
-in_new udevadm hwdb --update
+# The device manager's table of touchpad and keyboard corrections: Alpine's has
+# been found missing, so use the one from the Debian image.
+ls -l "$root"/etc/udev/hwdb.bin "$root"/usr/lib/udev/hwdb* 2>/dev/null | head -5 || true
+rm -rf "$root/etc/udev/hwdb.bin" "$root/usr/lib/udev/hwdb.d"
+mkdir -p "$root/usr/lib/udev"
+cp "$debian/rootfs/usr/lib/udev/hwdb.bin" "$root/etc/udev/hwdb.bin"
+echo "touchpad table: $(in_new udevadm hwdb --test='evdev:name:SynPS/2 Synaptics TouchPad:dmi:bvnLENOVO:bvr:bd:svnLENOVO:pn:pvrThinkPadT440s:' | tr '\n' ' ')"
 in_new fc-cache -s
 in_new depmod -a "$(basename "$lib"/modules/*)"
 # Nothing needs more rights than it was started with.
 find "$root" -xdev -perm /6000 -type f -print -exec chmod ug-s {} +
+
+if [[ ${LEAN:-} == yes ]]; then "$here/lean.py" "$root" "$debian/rootfs"; fi
 
 # The same lists as customize.sh makes: files every start needs, in order of use.
 mount --bind /dev "$root/dev"
@@ -150,7 +158,7 @@ if [[ -n ${TRIM:-} ]]; then "$here/trim.py" "$root" $TRIM; fi
 
 find "$root" -newermt "@$SOURCE_DATE_EPOCH" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
 squash=(-noappend -quiet -no-progress $compression)
-while read -r file; do [[ -e $root/$file ]] && echo "$file"; done < "$build/bootfiles/startup" > "$build/startup" || true
+while read -r file; do for name in "$file" "${file%.xz}"; do [[ -e $root/$name ]] && { echo "$name"; break; }; done; done < "$build/bootfiles/startup" > "$build/startup" || true
 awk '{ gsub(/[ \\]/, "\\\\&"); print $0, 32767 - NR }' "$build/startup" > "$build/sort"
 rm -f "$build/squashfs.img" "$build/start.img"
 mksquashfs "$root" "$build/squashfs.img" "${squash[@]}" -sort "$build/sort"
