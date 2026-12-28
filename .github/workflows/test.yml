@@ -15,12 +15,11 @@ jobs:
         include:
           - {name: now, comp: zstd19, block: 256K, options: ""}
           - {name: careful, comp: zstd19, block: 256K, options: "laptop"}
-          - {name: careful-tight, comp: zstd22, block: 1M, options: "laptop"}
-          - {name: careful-xz, comp: xz, block: 1M, options: "laptop"}
-          - {name: nonvidia-xz, comp: xz, block: 1M, options: "laptop nonvidia"}
-          - {name: no3d-tight, comp: zstd22, block: 1M, options: "laptop no3d"}
-          - {name: no3d-nonvidia-xz, comp: xz, block: 1M, options: "laptop no3d nonvidia"}
-          - {name: floor-xz, comp: xz, block: 1M, options: "laptop no3d floor"}
+          - {name: careful-split, comp: zstd19, block: 256K, options: "laptop split"}
+          - {name: nonvidia, comp: zstd19, block: 256K, options: "laptop nonvidia"}
+          - {name: nonvidia-split, comp: zstd19, block: 256K, options: "laptop nonvidia split"}
+          - {name: nonvidia-no3d-split, comp: zstd19, block: 256K, options: "laptop nonvidia no3d split"}
+          - {name: floor, comp: zstd19, block: 256K, options: "laptop no3d floor"}
     name: pack ${{ matrix.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -75,7 +74,7 @@ jobs:
           merge-multiple: true
       - run: |
           ls -l ./*.iso
-          for iso in now careful careful-tight careful-xz nonvidia-xz no3d-tight no3d-nonvidia-xz floor-xz; do
+          for iso in now careful careful-split nonvidia nonvidia-split nonvidia-no3d-split floor; do
             [[ -e $iso.iso ]] || continue
             python3 test/boot_time.py "$iso.iso" "results/$iso" --starts 4 > log.txt 2>&1 || true
             echo "TIME $iso $(grep -E '^\| [0-9]' log.txt | grep -oE '\*\*[0-9.]+' | tr -d '*' | tr '\n' ' ') $(grep -m1 -o 'Processor: .*' log.txt)"

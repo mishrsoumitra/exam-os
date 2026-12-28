@@ -109,6 +109,7 @@ build_iso() {
   cp "$bootfiles/eltorito.img" "$iso/boot/grub/i386-pc/"
   ln "$build/squashfs.img" "$iso/LiveOS/squashfs.img" 2>/dev/null || cp "$build/squashfs.img" "$iso/LiveOS/"
   cp "$bootfiles/start-size" "$iso/LiveOS/"
+  [[ ! -e $build/drivers.img ]] || cp "$build/drivers.img" "$iso/LiveOS/"
   install -m 0644 "$conf" "$iso/exam.conf"
 
   local esp=$build/esp.img

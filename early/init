@@ -78,10 +78,20 @@ if ! losetup -r /dev/loop0 "$live/live/LiveOS/squashfs.img" ||
   ! mount -t squashfs -o ro,nodev /dev/loop0 "$live/system"; then
   fail 'The exam USB stick is damaged.'
 fi
+# Drivers in an image of their own, packed smaller.
+lower="$live/system"
+if [ -f "$live/live/LiveOS/drivers.img" ]; then
+  mkdir "$live/drivers"
+  if ! losetup -r /dev/loop1 "$live/live/LiveOS/drivers.img" ||
+    ! mount -t squashfs -o ro,nodev /dev/loop1 "$live/drivers"; then
+    fail 'The exam USB stick is damaged.'
+  fi
+  lower="$lower:$live/drivers"
+fi
 # Changes go to memory and are gone when the computer is switched off.
 mount -t tmpfs -o mode=0755,size=50% changes "$live/changes"
 mkdir "$live/changes/upper" "$live/changes/work"
-mount -t overlay -o "lowerdir=$live/system,upperdir=$live/changes/upper,workdir=$live/changes/work" exam /new ||
+mount -t overlay -o "lowerdir=$lower,upperdir=$live/changes/upper,workdir=$live/changes/work" exam /new ||
   fail 'The exam system could not be started.'
 
 echo 'exam-init: starting the system'
