@@ -17,6 +17,10 @@ done
 find "${root:?}/usr/lib" -name '*.a' -delete
 [[ ! -d $root/usr/lib64 || -L $root/usr/lib64 ]] || find "${root:?}/usr/lib64" -name '*.a' -delete
 
+mount --bind /dev "$root/dev"; mount -t proc proc "$root/proc"
+trap 'umount "$root/dev" "$root/proc"' EXIT
+# Both bases ship some settings as links into /usr.
+for name in nsswitch.conf resolv.conf hosts hostname; do [[ ! -L $root/etc/$name ]] || unlink "$root/etc/$name"; done
 cp -r --no-preserve=ownership "$here/overlay/." "$root/"
 install -d "$root/usr/lib/exam-kiosk/apps"; : > "$bootdir/apps"
 echo exam > "$root/etc/hostname"
@@ -29,7 +33,7 @@ chroot "$root" useradd --uid 1000 --create-home --shell /usr/sbin/nologin exam
 chroot "$root" usermod --lock root
 chroot "$root" glib-compile-schemas /usr/share/glib-2.0/schemas
 chroot "$root" fc-cache -s || true
-chroot "$root" dnsmasq --version | grep -i 'compile time' -A1
+chroot "$root" dnsmasq --version | grep -i 'compile time' -A1 || true
 
 sc() { systemctl --root="$root" "$@" 2>&1 | grep -v '^Created\|^Removed' || true; }
 sc set-default graphical.target
@@ -107,5 +111,4 @@ EOF
 } > "$bootdir/startup"
 unlink "$root/tmp/startup"
 : > "$root/etc/machine-id"
-[[ ! -L $root/etc/resolv.conf ]] || unlink "$root/etc/resolv.conf"
 echo 'nameserver 127.0.0.1' > "$root/etc/resolv.conf"

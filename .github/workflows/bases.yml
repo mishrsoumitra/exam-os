@@ -87,14 +87,14 @@ jobs:
         run: |
           sudo python3 bases/trim.py /w/s/root laptop
           sudo bases/pack.sh /w/s/root /w/s/boot $NAME-careful zstd19 256K
-          sudo bases/pack.sh /w/s/root /w/s/boot $NAME-careful-xz xz 1M
+          sudo bases/pack.sh /w/s/root /w/s/boot $NAME-careful-tight zstd22 1M
           sudo chown -R "$USER" ./*.iso; ls -l ./*.iso
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with: {name: "iso-${{ matrix.name }}-careful", path: "*careful*.iso", compression-level: 0, retention-days: 3}
   # Same machine for all, with the current Debian images as the control.
   time:
     needs: build
-    if: always()
+    if: needs.build.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
@@ -111,24 +111,24 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with: {pattern: "iso-*", merge-multiple: true}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with: {pattern: "iso-{now,careful,careful-xz}", merge-multiple: true, run-id: 52378942342, github-token: "${{ github.token }}"}
+        with: {pattern: "iso-{now,careful,careful-tight}", merge-multiple: true, run-id: 52378942342, github-token: "${{ github.token }}"}
       - run: |
-          mv now.iso debian-full.iso; mv careful.iso debian-careful.iso; mv careful-xz.iso debian-careful-xz.iso
-          for iso in {debian,fedora,arch}-{full,careful,careful-xz}; do
+          mv now.iso debian-full.iso; mv careful.iso debian-careful.iso; mv careful-tight.iso debian-careful-tight.iso
+          for iso in {debian,fedora,arch}-{full,careful,careful-tight}; do
             [[ -e $iso.iso ]] || continue
             python3 test/boot_time.py "$iso.iso" "results/$iso" --starts 4 > log.txt 2>&1 || true
             echo "TIME $iso $(grep -E '^\| [0-9]' log.txt | grep -oE '\*\*[0-9.]+' | tr -d '*' | tr '\n' ' ') $(grep -m1 -o 'Processor: .*' log.txt) $(grep '^FAILED' log.txt)"
           done
   checks:
     needs: build
-    if: always()
+    if: needs.build.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         base: [fedora, arch]
-        size: [full, careful, careful-xz]
+        size: [full, careful, careful-tight]
     env: {ISO: "${{ matrix.base }}-${{ matrix.size }}"}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
