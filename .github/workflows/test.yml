@@ -41,7 +41,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            mmdebstrap squashfs-tools xorriso mtools sbsigntool debian-archive-keyring cpio zstd xz-utils \
+            mmdebstrap squashfs-tools xorriso mtools sbsigntool debian-archive-keyring cpio zstd xz-utils kmod \
             qemu-system-x86 ovmf dosfstools
       - name: Allow hardware virtualization
         run: |
@@ -57,7 +57,7 @@ jobs:
           path: |
             build/squashfs.img
             build/bootfiles
-          key: system-${{ hashFiles('build.sh', 'customize.sh', 'packages.txt', 'newer-drivers.pref', 'early/**', 'overlay/**', 'apps/**') }}
+          key: system-${{ hashFiles('build.sh', 'customize.sh', 'trim.py', 'packages.txt', 'newer-drivers.pref', 'early/**', 'overlay/**', 'apps/**') }}
       - name: Build the system image
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
@@ -79,6 +79,11 @@ jobs:
           sudo --preserve-env=BUILD_DIR OUT_DIR="$RUNNER_TEMP/hardware" EXAM_CONF="$PWD/test/hardware.conf" ./build.sh iso
           sudo chown -R "$USER" build
           df -h .
+      - name: Stays small (600 MB limit)
+        run: |
+          size=$(stat -c %s "$RUNNER_TEMP/shipped/exam-os.iso")
+          echo "The image is $size bytes."
+          ((size <= 600000000))
       - name: "Critical: boots fast (5 second limit)"
         run: python3 test/boot_time.py "$RUNNER_TEMP/test/exam-os.iso" results/boot-time
       - name: Lockdown with Secure Boot
