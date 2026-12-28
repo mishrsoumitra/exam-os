@@ -45,7 +45,7 @@ jobs:
           retention-days: 3
       - name: lockdown and hardware tests
         run: |
-          failed=
+          set -o pipefail; failed=
           python3 test/lockdown_test.py "${{ matrix.name }}.iso" results/a | tail -5 || failed+=" lockdown"
           for kind in healthy problems app; do
             python3 test/hardware_test.py out/exam-os.iso "results/$kind" "$kind" | tail -8 || failed+=" hardware-$kind"
