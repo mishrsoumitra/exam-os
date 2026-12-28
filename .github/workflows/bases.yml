@@ -1,0 +1,70 @@
+name: Other bases
+on:
+  push:
+    branches: [claude/project-thread-jc6568]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends mmdebstrap squashfs-tools xorriso mtools sbsigntool cpio zstd xz-utils qemu-system-x86 ovmf dosfstools > /dev/null; sudo chmod 666 /dev/kvm
+          sudo mkdir -p /w/f/{root,boot} /w/a/{root,boot}; df -h / /mnt
+      - name: Fedora
+        run: |
+          sudo docker run --rm --privileged -v "$PWD:/src:ro" -v /w/f:/w fedora:45 bash /src/bases/fedora-inside.sh
+          for f in shimx64 grubx64; do echo "== $f"; sbverify --list /w/f/boot/$f.efi | grep -E 'signature|issuer'; done; sbverify --list /w/f/boot/vmlinuz | grep -E 'signature|issuer'
+          sudo cp bases/esp-grub.cfg /w/f/boot/
+          sudo SOURCE_DATE_EPOCH=1798243200 early/build.sh /w/f/root /w/f/busybox /w/f/boot/initrd.img
+          sudo bases/finish.sh /w/f/root /w/f/boot
+      - name: Arch, with Fedora's boot loader, kernel, drivers and firmware
+        if: success() || failure()
+        run: |
+          sudo docker run --rm --privileged -v "$PWD:/src:ro" -v /w/a:/w archlinux:latest bash /src/bases/arch-inside.sh
+          sudo cp -a /w/f/root/usr/lib/modules /w/f/root/usr/lib/firmware /w/a/root/usr/lib/
+          sudo sh -c 'cp /w/f/boot/*.efi /w/f/boot/*.img /w/f/boot/vmlinuz /w/f/boot/esp-grub.cfg /w/a/boot/'
+          sudo bases/finish.sh /w/a/root /w/a/boot
+      - name: Largest packages
+        if: success() || failure()
+        run: for b in f a; do echo "== $b $(wc -l < /w/$b/boot/packages.manifest) packages"; sort -k1 -rn /w/$b/boot/packages.manifest | head -45; done
+      - name: Hardware coverage against the Debian image
+        if: success() || failure()
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          mkdir debian && gh run download 52375796650 -R "$GITHUB_REPOSITORY" -n rootfs -D debian
+          sudo tar -C debian -xf debian/rootfs.tar.zst; sudo ls debian
+          sudo python3 bases/coverage.py debian/rootfs /w/f/root
+      - name: Pack with everything
+        if: success() || failure()
+        run: |
+          for b in f a; do name=fedora; [ $b = a ] && name=arch; sudo bases/pack.sh /w/$b/root /w/$b/boot $name-full zstd19 256K; done
+          sudo chown -R "$USER" ./*.iso
+      - name: Start both once
+        if: success() || failure()
+        run: |
+          for b in fedora arch; do
+            python3 test/lockdown_test.py $b-full.iso results/$b || true
+            echo "::group::$b log"; tail -c 60000 results/$b/journal.txt || tail -c 3000 results/$b/serial.log; echo "::endgroup::"
+          done
+      - name: Pack without what no laptop needs
+        if: success() || failure()
+        run: |
+          for b in f a; do name=fedora; [ $b = a ] && name=arch
+            echo "== $name"; sudo python3 bases/trim.py /w/$b/root laptop
+            sudo bases/pack.sh /w/$b/root /w/$b/boot $name-careful zstd19 256K
+            sudo bases/pack.sh /w/$b/root /w/$b/boot $name-careful-xz xz 1M
+          done
+          sudo chown -R "$USER" ./*.iso; ls -l ./*.iso
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with: {name: isos, path: "*.iso", compression-level: 0, retention-days: 3}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with: {name: results-first, path: "results/**/*.*g", retention-days: 7}

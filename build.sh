@@ -119,6 +119,9 @@ build_iso() {
   mcopy -m -i "$esp" "$bootfiles/shimx64.efi" ::/EFI/BOOT/BOOTX64.EFI
   mcopy -m -i "$esp" "$bootfiles/grubx64.efi" "$bootfiles/mmx64.efi" ::/EFI/BOOT/
 
+  # Fedora's boot loader reads its settings from its own small partition.
+  [[ ! -e $bootfiles/esp-grub.cfg ]] || mcopy -m -i "$esp" "$bootfiles/esp-grub.cfg" ::/EFI/BOOT/grub.cfg
+
   find "$iso" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
   xorriso -as mkisofs -quiet -r -V "$label" -o "$out/exam-os.iso" \
     --grub2-mbr "$bootfiles/boot_hybrid.img" --mbr-force-bootable -partition_offset 16 \
