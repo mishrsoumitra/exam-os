@@ -39,10 +39,7 @@ jobs:
           shellcheck alpine/*.sh alpine/test/*.sh $(grep -lE '^#!/bin/(ba)?sh' alpine/overlay/usr/lib/exam-kiosk/*) || true
           mkdir debian && sudo tar -C debian -xf rootfs.tar.zst && rm rootfs.tar.zst
           sudo --preserve-env=TRIM,COMPRESSION alpine/build.sh debian build
-          echo "::group::largest packages"
-          sudo chroot build/rootfs apk list -I --size 2>/dev/null | head -3
-          sudo awk -F: '/^P:/{p=$2} /^I:/{print $2/1e6, p}' build/rootfs/usr/lib/apk/db/installed build/rootfs/lib/apk/db/installed 2>/dev/null | sort -rn | head -45
-          echo "::endgroup::"
+          sudo alpine/inventory.sh debian/rootfs build/rootfs
       - run: |
           sudo tar -cf system.tar -C build squashfs.img bootfiles
           sudo chown "$USER" system.tar

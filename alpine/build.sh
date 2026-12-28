@@ -83,6 +83,8 @@ change kiosk 'import contextlib  # noqa: E402
 import contextlib  # noqa: E402
 '
 change kiosk 'with socket.socket(fileno=3) as listener:' 'with early_listener as listener:'
+# Programs are in four folders here.
+change first 'PATH=/usr/sbin:/usr/bin' 'PATH=/usr/sbin:/usr/bin:/sbin:/bin'
 # Devices belong to groups here, not to whoever sits at the screen.
 change hardware-check 'extra_groups=[]' 'extra_groups=os.getgrouplist("exam", EXAM_USER)'
 

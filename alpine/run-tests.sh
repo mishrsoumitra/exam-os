@@ -24,7 +24,8 @@ case $3 in
     try no-student "$tests/lockdown_test.py" out/test/exam-os.iso results/no-student --no-student ;;
   *) try "$3" "$tests/hardware_test.py" out/hardware/exam-os.iso "results/$3" "${3#hardware-}" ;;
 esac
-for file in results/*.txt; do echo "::group::$file"; cut -c1-300 "$file" | tail -400; echo "::endgroup::"; done
+cat "$GITHUB_STEP_SUMMARY" 2>/dev/null
+for file in results/*.txt; do echo "::group::$file"; cut -c1-300 "$file" | (head -60; echo ...; tail -300); echo "::endgroup::"; done
 echo "::group::journal"; cat results/*/journal.txt results/*/server.log results/*/start-1/journal.txt results/*/start-1/server.log results/*/serial.log 2>/dev/null | cut -c1-300 | tail -500; echo "::endgroup::"
 for picture in results/*/last.png; do [[ -e $picture ]] && { echo "PICTURE $picture"; base64 -w 4000 "$picture"; echo "PICTURE-END"; }; done
 echo "TESTS $name $3 failed:${failed:- none}"
