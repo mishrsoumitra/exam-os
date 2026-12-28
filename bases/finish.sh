@@ -48,6 +48,9 @@ sc mask getty@.service serial-getty@.service console-getty.service container-get
   systemd-journal-catalog-update.service systemd-update-done.service systemd-sysusers.service systemd-binfmt.service \
   NetworkManager-dispatcher.service systemd-pcrphase.service systemd-pcrphase-sysinit.service alsa-restore.service alsa-state.service \
   systemd-vconsole-setup.service systemd-userdbd.service systemd-userdbd.socket systemd-homed.service systemd-homed-firstboot.service systemd-firstboot.service \
+  authselect-apply-changes.service fips-crypto-policy-overlay.service rtkit-daemon.service systemd-boot-clear-sysfail.service systemd-confext.service \
+  systemd-sysext.service systemd-network-generator.service systemd-pstore.service systemd-journald-audit.socket systemd-journalctl-metrics.socket \
+  systemd-report-basic.socket systemd-report-cgroup.socket systemd-report-files.socket \
   systemd-hwdb-update.service systemd-oomd.service systemd-oomd.socket man-db.timer shadow.timer archlinux-keyring-wkd-sync.timer \
   systemd-networkd-persistent-storage.service systemd-tpm2-setup.service systemd-tpm2-setup-early.service systemd-pcrmachine.service
 sc --global mask pipewire.socket pipewire.service pipewire-pulse.socket pipewire-pulse.service wireplumber.service filter-chain.service

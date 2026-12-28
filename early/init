@@ -49,7 +49,9 @@ mkdir "$live/live" "$live/system" "$live/changes"
 # Linux normally waits 1 second before it uses a USB stick. If some model of
 # stick needs that long, raise this number. This must come before uas, which
 # loads usb-storage too.
-modprobe -a xhci_pci ehci_pci loop squashfs sd_mod
+# Fedora's kernel makes no loop device by itself.
+modprobe loop max_loop=8
+modprobe -a xhci_pci ehci_pci squashfs sd_mod
 modprobe usb-storage delay_use=100ms
 modprobe -a uas isofs overlay
 

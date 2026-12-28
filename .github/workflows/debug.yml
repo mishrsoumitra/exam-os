@@ -1,0 +1,27 @@
+name: Debug a start
+on:
+  push:
+    branches: [claude/project-thread-jc6568]
+permissions: {contents: read, actions: read}
+concurrency: {group: debug, cancel-in-progress: true}
+jobs:
+  debug:
+    if: contains(github.event.head_commit.message, '[debug]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy: {fail-fast: false, matrix: {name: [fedora, arch]}}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: false}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with: {path: fedora.tar.zst, key: "raw-fedora-${{ hashFiles('bases/fedora*') }}", fail-on-cache-miss: true}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with: {name: "iso-${{ matrix.name }}-full", run-id: 52385184348, github-token: "${{ github.token }}"}
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends cpio zstd xz-utils qemu-system-x86 ovmf dosfstools > /dev/null; sudo chmod 666 /dev/kvm
+          sudo mkdir -p /w/f; sudo tar -C /w/f -xf fedora.tar.zst
+          sudo SOURCE_DATE_EPOCH=1798243200 early/build.sh /w/f/root /w/f/busybox /w/f/boot/initrd.img
+          sudo chmod -R a+r /w/f/boot; sudo chmod a+rx /w /w/f /w/f/boot
+          python3 bases/debug.py ${{ matrix.name }}-full.iso work /w/f/boot/vmlinuz /w/f/boot/initrd.img || true
+          tr -d '\r' < work/serial.log | tail -n 900

@@ -10,6 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   fetch:
+    if: contains(github.event.head_commit.message, '[all]')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -94,7 +95,7 @@ jobs:
   # Same machine for all, with the current Debian images as the control.
   time:
     needs: build
-    if: needs.build.result == 'success'
+    if: always() && needs.build.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
@@ -121,7 +122,7 @@ jobs:
           done
   checks:
     needs: build
-    if: needs.build.result == 'success'
+    if: always() && needs.build.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
