@@ -1,13 +1,13 @@
-name: Time on many machines
+name: What fills the image
 on:
   push:
     branches: [experiment-bases]
 permissions:
   contents: read
 jobs:
-  build:
+  inventory:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       BUILD_DIR: ${{ github.workspace }}/build
       OUT_DIR: ${{ github.workspace }}/out
@@ -21,31 +21,12 @@ jobs:
           sudo apt-get install -yq --no-install-recommends mmdebstrap squashfs-tools xorriso mtools sbsigntool \
             debian-archive-keyring cpio zstd xz-utils > /dev/null
           sudo --preserve-env=BUILD_DIR,EXAM_CONF,OUT_DIR ./build.sh > build.log 2>&1 || { tail -40 build.log; exit 1; }
-          sudo chown -R "$USER" out
-          ls -l out
+          stat -c 'BYTES %s %n' out/exam-os.iso build/squashfs.img build/bootfiles/*
+      - run: sudo size/inventory.sh build/rootfs
+      - run: sudo tar -C build -cf - rootfs bootfiles | zstd -q -T0 -3 -o rootfs.tar.zst
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: iso
-          path: out/exam-os.iso
+          name: rootfs
+          path: rootfs.tar.zst
           compression-level: 0
-          retention-days: 1
-  time:
-    needs: build
-    strategy:
-      fail-fast: false
-      matrix:
-        machine: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - run: |
-          sudo apt-get update -q
-          sudo apt-get install -yq --no-install-recommends qemu-system-x86 ovmf dosfstools > /dev/null
-          sudo chmod 666 /dev/kvm
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: iso
-      - run: python3 test/boot_time.py exam-os.iso results/boot --starts 5
+          retention-days: 5

@@ -73,7 +73,7 @@ pack_rootfs() {
   tar -C "$build/rootfs" -cf - -T "$build/bootfiles/startup" |
     mksquashfs - "$build/start.img" -tar "${squash[@]}"
   echo $(($(stat -c %s "$build/start.img") / 1048576 + 1)) > "$build/bootfiles/start-size"
-  rm -rf --one-file-system "${build:?}/rootfs"
+  : keep rootfs
   rm "${build:?}/start.img" "${build:?}/sort"
 }
 
