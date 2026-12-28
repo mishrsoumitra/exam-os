@@ -2,7 +2,7 @@
 # alpine/glibc-app.sh DEBIAN_ROOT BUILD: adds Debian's libraries in a folder of their
 # own, and an unmodified Electron program, to the packed Alpine system in BUILD.
 set -euo pipefail
-debian=$1 build=$2
+debian=$(realpath "$1") build=$(realpath "$2")
 export SOURCE_DATE_EPOCH=1798243200
 squash=(-noappend -quiet -no-progress -comp zstd -Xcompression-level 19 -b 256K)
 packed() { mksquashfs "$1" /tmp/part.img "${squash[@]}" > /dev/null; stat -c %s /tmp/part.img; }
@@ -34,6 +34,9 @@ cat > electron/app/main.js << 'JS'
 const { app, BrowserWindow } = require('electron');
 app.whenReady().then(() => {
   const window = new BrowserWindow({ frame: false });
+  // The test page tries to leave, which a real app must refuse too.
+  window.webContents.on('will-navigate', event => event.preventDefault());
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.loadURL('http://10.0.2.2:8000/?electron=' + process.versions.electron + '&glibc=' + process.report.getReport().header.glibcVersionRuntime);
 });
 JS

@@ -1,0 +1,51 @@
+name: Alpine glibc program
+on:
+  push:
+    branches: [claude/project-thread-dbk4nl]
+    paths: ['.github/workflows/alpine-glibc.yml', 'alpine/glibc*']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: alpine-glibc
+  cancel-in-progress: true
+env:
+  TOOLS: mmdebstrap debian-archive-keyring squashfs-tools xorriso mtools sbsigntool cpio zstd xz-utils qemu-system-x86 ovmf dosfstools
+  # A run of alpine.yml, whose system-alpine-careful is used.
+  ALPINE_RUN: 52385552559
+  DEBIAN_RUN: 52375796650
+jobs:
+  glibc-app:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: system-alpine-careful
+          run-id: ${{ env.ALPINE_RUN }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: rootfs
+          run-id: ${{ env.DEBIAN_RUN }}
+          github-token: ${{ github.token }}
+      - name: Which Alpine archive the main programs come from
+        run: docker run --rm alpine:3.25 sh -c 'apk update -q; apk policy webkit2gtk-6.0 gtk4.0 cage networkmanager mesa-dri-gallium seatd pipewire python3 | grep -vE "lib/apk"'
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BUILD_DIR: ${{ github.workspace }}/build
+          SNAPSHOT: 20261226T000000Z
+        run: |
+          (sudo apt-get update -q; sudo apt-get install -yq --no-install-recommends $TOOLS) > /dev/null 2>&1
+          sudo chmod 666 /dev/kvm
+          mkdir build work debian && sudo tar -C build -xf system.tar && sudo tar -C debian -xf rootfs.tar.zst && rm system.tar rootfs.tar.zst
+          (cd work && sudo --preserve-env=GITHUB_TOKEN ../alpine/glibc-app.sh ../debian/rootfs ../build)
+          sudo --preserve-env=BUILD_DIR,SNAPSHOT OUT_DIR="$PWD/out" EXAM_CONF="$PWD/alpine/glibc-test.conf" ./build.sh iso > /dev/null
+          sudo chown -R "$USER" out
+          python3 alpine/glibc-test.py out/exam-os.iso results || failed=1
+          tail -c 6000 results/journal.txt || true
+          echo "PICTURE results/last.png"; base64 -w 4000 results/last.png; echo PICTURE-END
+          [[ -z ${failed:-} ]]

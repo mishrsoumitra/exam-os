@@ -2,6 +2,7 @@ name: Alpine experiment
 on:
   push:
     branches: [claude/project-thread-dbk4nl]
+    paths: ['.github/workflows/alpine.yml', 'alpine/**', '!alpine/glibc*', '!alpine/README.md', 'overlay/**', 'test/**', 'build.sh']
 permissions:
   contents: read
   actions: read
@@ -132,35 +133,3 @@ jobs:
             python3 test/boot_time.py "$name.iso" "results/$name" --starts 3 > log.txt 2>&1 || true
             echo "TIME $name $(grep -E '^\| [0-9]' log.txt | grep -oE '\*\*[0-9.]+' | tr -d '*' | tr '\n' ' ') $(grep -m1 -o 'Processor: .*' log.txt) $(grep -m1 FAILED log.txt)"
           done
-  glibc-app:
-    needs: build
-    if: "!cancelled()"
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: system-alpine-careful
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: rootfs
-          run-id: ${{ env.DEBIAN_RUN }}
-          github-token: ${{ github.token }}
-      - env:
-          GITHUB_TOKEN: ${{ github.token }}
-          BUILD_DIR: ${{ github.workspace }}/build
-          SNAPSHOT: 20261226T000000Z
-        run: |
-          (sudo apt-get update -q; sudo apt-get install -yq --no-install-recommends $TOOLS) > /dev/null 2>&1
-          sudo chmod 666 /dev/kvm
-          mkdir build work debian && sudo tar -C build -xf system.tar && sudo tar -C debian -xf rootfs.tar.zst && rm system.tar rootfs.tar.zst
-          (cd work && sudo --preserve-env=GITHUB_TOKEN ../alpine/glibc-app.sh ../debian/rootfs ../build)
-          sudo --preserve-env=BUILD_DIR,SNAPSHOT OUT_DIR="$PWD/out" EXAM_CONF="$PWD/alpine/glibc-test.conf" ./build.sh iso > /dev/null
-          sudo chown -R "$USER" out
-          python3 alpine/glibc-test.py out/exam-os.iso results || failed=1
-          tail -c 6000 results/journal.txt || true
-          echo "PICTURE results/last.png"; base64 -w 4000 results/last.png; echo PICTURE-END
-          [[ -z ${failed:-} ]]
