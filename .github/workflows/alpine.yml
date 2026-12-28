@@ -1,0 +1,21 @@
+name: Alpine experiment
+on:
+  push:
+    branches: [claude/project-thread-dbk4nl]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - run: |
+          curl -s https://dl-cdn.alpinelinux.org/alpine/ | grep -o 'v3\.2[0-9]' | sort -u | tail -5
+          curl -s https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64/latest-releases.yaml | grep -m3 -E 'version|date'
+          docker run --rm alpine:latest sh -c '
+            cat /etc/alpine-release; apk update -q
+            for p in cage webkit2gtk-6.0 py3-gobject3 gtk4.0 mesa-dri-gallium mesa-egl mesa-gles mesa-gbm mesa-vulkan-intel eudev libudev-zero seatd elogind dnsmasq dnsmasq-nftset dnsmasq-dnssec-nftset networkmanager networkmanager-wifi networkmanager-cli wpa_supplicant nftables pipewire wireplumber pipewire-pulse pipewire-alsa alsa-utils alsa-ucm-conf bubblewrap font-noto kmod setpriv systemd systemd-udevd gcompat glib-networking electron shim shim-signed grub-efi shared-mime-info xkeyboard-config s6 openrc wireless-regdb; do
+              echo "## $p: $(apk policy $p 2>/dev/null | sed -n 2p)"; done
+            apk search -q dnsmasq; apk search -q font-noto | head -40; apk search -q electron; apk search -q "*typelib*"
+            apk add -s cage webkit2gtk-6.0 py3-gobject3 gtk4.0 mesa-dri-gallium mesa-egl mesa-gles eudev seatd networkmanager networkmanager-wifi wpa_supplicant nftables pipewire wireplumber pipewire-pulse alsa-utils alsa-ucm-conf bubblewrap kmod setpriv dbus | cat
+          '
