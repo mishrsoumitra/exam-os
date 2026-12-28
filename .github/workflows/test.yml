@@ -1,32 +1,44 @@
-name: What fills the image
+name: Smaller images
 on:
   push:
     branches: [experiment-bases]
 permissions:
   contents: read
+  actions: read
 jobs:
-  inventory:
+  pack:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      BUILD_DIR: ${{ github.workspace }}/build
-      OUT_DIR: ${{ github.workspace }}/out
-      EXAM_CONF: ${{ github.workspace }}/test/exam.conf
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: careful, comp: zstd19, block: 256K, options: "laptop"}
+          - {name: careful-tight, comp: zstd22, block: 1M, options: "laptop"}
+          - {name: careful-xz, comp: xz, block: 1M, options: "laptop"}
+          - {name: nonvidia-xz, comp: xz, block: 1M, options: "laptop nonvidia"}
+          - {name: no3d-tight, comp: zstd22, block: 1M, options: "laptop no3d"}
+          - {name: no3d-nonvidia-xz, comp: xz, block: 1M, options: "laptop no3d nonvidia"}
+          - {name: floor-xz, comp: xz, block: 1M, options: "laptop no3d floor"}
+    name: pack ${{ matrix.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - run: |
-          sudo apt-get update -q
-          sudo apt-get install -yq --no-install-recommends mmdebstrap squashfs-tools xorriso mtools sbsigntool \
-            debian-archive-keyring cpio zstd xz-utils > /dev/null
-          sudo --preserve-env=BUILD_DIR,EXAM_CONF,OUT_DIR ./build.sh > build.log 2>&1 || { tail -40 build.log; exit 1; }
-          stat -c 'BYTES %s %n' out/exam-os.iso build/squashfs.img build/bootfiles/*
-      - run: sudo size/inventory.sh build/rootfs
-      - run: sudo tar -C build -cf - rootfs bootfiles | zstd -q -T0 -3 -o rootfs.tar.zst
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: rootfs
-          path: rootfs.tar.zst
+          run-id: 52375796650
+          github-token: ${{ github.token }}
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends mmdebstrap squashfs-tools xorriso mtools sbsigntool cpio zstd xz-utils > /dev/null
+          mkdir build && sudo tar -C build -xf rootfs.tar.zst && rm rootfs.tar.zst
+          sudo size/pack.sh ${{ matrix.name }} ${{ matrix.comp }} ${{ matrix.block }} ${{ matrix.options }}
+          sudo chown "$USER" ./*.iso
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: iso-${{ matrix.name }}
+          path: ${{ matrix.name }}.iso
           compression-level: 0
-          retention-days: 5
+          retention-days: 3
