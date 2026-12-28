@@ -16,6 +16,9 @@ def load(*command):
 
 
 def ready():
+    if os.path.exists("/run/log/exam.log"):  # the Alpine experiment has no systemd
+        open("/run/exam-test-ready", "w", encoding="utf-8").close()
+        return
     subprocess.run(["systemd-notify", "--ready"], check=True)
 
 

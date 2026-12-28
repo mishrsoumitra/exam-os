@@ -1,0 +1,11 @@
+#!/usr/bin/python3 -I
+"""Runs the scripts that test/vm.py hands to a virtual machine. See start-system."""
+import base64
+import re
+import subprocess
+
+table = open("/sys/firmware/dmi/tables/DMI", "rb").read()
+scripts = dict(re.findall(rb"exam-test\.(prepare|report)=([A-Za-z0-9+/=]+)", table))
+for name in (b"prepare", b"report"):
+    if name in scripts:
+        subprocess.Popen(["python3", "-c", base64.b64decode(scripts[name]).decode()])

@@ -16,10 +16,17 @@ STUDENT = {"student_id": "S-0001", "name": "Zoë & Co=1", "hall": "Example"}
 HERE = pathlib.Path(__file__).resolve().parent
 OVMF = "/usr/share/OVMF"
 GUEST = """
-import subprocess, time, urllib.request
+import os, subprocess, time, urllib.request
 host = "http://10.0.2.2:8000/"
+def run(*command):
+    try:
+        return subprocess.run(command, stdout=subprocess.PIPE).stdout
+    except FileNotFoundError:
+        return b"(no " + command[0].encode() + b")\\n"
 def journal():
-    return subprocess.run(["journalctl", "-b", "--no-pager", "-o", "short-monotonic"], stdout=subprocess.PIPE).stdout
+    if os.path.exists("/run/log/exam.log"):  # the Alpine experiment has no systemd
+        return b"".join(open(name, "rb").read() for name in ("/run/log/exam.log", "/run/log/messages"))
+    return run("journalctl", "-b", "--no-pager", "-o", "short-monotonic")
 for _ in range(300):
     if b"exam page shown" in journal() or b"exam not opened" in journal():
         break
@@ -27,7 +34,7 @@ for _ in range(300):
 def send(name, data):
     urllib.request.urlopen(host + name, data=data)
 send("uptime.txt", str(time.clock_gettime(time.CLOCK_BOOTTIME)).encode())
-send("analyze.txt", subprocess.run(["systemd-analyze", "time"], stdout=subprocess.PIPE).stdout)
+send("analyze.txt", run("systemd-analyze", "time"))
 if CHECKS:
     script = urllib.request.urlopen(host + CHECKS).read()
     send("checks.txt", subprocess.run(["bash"], input=script, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout)
@@ -99,6 +106,8 @@ class Machine:
                 "TimeoutStartSec=infinity\n"
                 f"ExecStart=/usr/bin/python3 -c \"import base64; exec(base64.b64decode('{code}'))\"\n")
         command += credential("systemd.extra-unit.exam-report.service", unit)
+        code = base64.b64encode(b"import time\ntime.sleep(15)\n" + base64.b64decode(code)).decode()
+        command += ["-smbios", f"type=11,value=exam-test.report={code}"]
         wanted = "exam-report.service"
         if prepare:
             code = base64.b64encode(prepare.encode()).decode()
@@ -106,6 +115,7 @@ class Machine:
                                   "[Unit]\nAfter=exam-config.service\nBefore=exam-kiosk.service\n"
                                   "[Service]\nType=notify\nNotifyAccess=all\n"
                                   f"ExecStart=/usr/bin/python3 -c \"import base64; exec(base64.b64decode('{code}'))\"\n")
+            command += ["-smbios", f"type=11,value=exam-test.prepare={code}"]
             wanted += " exam-prepare.service"
         command += credential("systemd.unit-dropin.multi-user.target", f"[Unit]\nWants={wanted}\n")
         command += devices

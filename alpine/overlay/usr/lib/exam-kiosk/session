@@ -1,0 +1,13 @@
+#!/bin/bash
+# One exam session, as the exam account. Loads the browser beside it, so that it
+# is ready when the screen is.
+settings=(HOME=/home/exam USER=exam PATH=/usr/bin:/bin LANG=C.UTF-8 XDG_RUNTIME_DIR=/run/user/1000
+  XDG_SESSION_TYPE=wayland LIBSEAT_BACKEND=seatd)
+while IFS= read -r line; do settings+=("$line"); done < /run/exam/env
+as_exam=(env -i "${settings[@]}" setpriv --reuid=exam --regid=exam --init-groups --bounding-set=-all --inh-caps=-all
+  /usr/lib/exam-kiosk/start-session)
+cd /home/exam || exit
+pkill -KILL -u exam
+rm -f /run/exam-session/early
+"${as_exam[@]}" --early &
+exec "${as_exam[@]}"

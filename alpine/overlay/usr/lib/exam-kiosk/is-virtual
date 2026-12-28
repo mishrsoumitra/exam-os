@@ -1,0 +1,5 @@
+#!/bin/bash
+# Ends well in a virtual machine: the processor says so, or the PC's maker does.
+grep -qw hypervisor /proc/cpuinfo && exit 0
+cat /sys/class/dmi/id/{sys_vendor,product_name,board_vendor,bios_vendor} 2>/dev/null |
+  grep -qiE 'QEMU|KVM|VMware|VirtualBox|innotek|Xen|Bochs|Parallels|BHYVE|Virtual Machine|Amazon EC2|Google Compute'

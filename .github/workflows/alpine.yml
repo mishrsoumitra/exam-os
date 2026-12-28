@@ -4,18 +4,51 @@ on:
     branches: [claude/project-thread-dbk4nl]
 permissions:
   contents: read
+  actions: read
+concurrency:
+  group: alpine
+  cancel-in-progress: true
 jobs:
-  probe:
+  build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: alpine-same, trim: "", compression: "-comp zstd -Xcompression-level 19 -b 256K"}
+    name: ${{ matrix.name }}
+    env:
+      TRIM: ${{ matrix.trim }}
+      COMPRESSION: ${{ matrix.compression }}
     steps:
-      - run: |
-          curl -s https://dl-cdn.alpinelinux.org/alpine/ | grep -o 'v3\.2[0-9]' | sort -u | tail -5
-          curl -s https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64/latest-releases.yaml | grep -m3 -E 'version|date'
-          docker run --rm alpine:latest sh -c '
-            cat /etc/alpine-release; apk update -q
-            for p in cage webkit2gtk-6.0 py3-gobject3 gtk4.0 mesa-dri-gallium mesa-egl mesa-gles mesa-gbm mesa-vulkan-intel eudev libudev-zero seatd elogind dnsmasq dnsmasq-nftset dnsmasq-dnssec-nftset networkmanager networkmanager-wifi networkmanager-cli wpa_supplicant nftables pipewire wireplumber pipewire-pulse pipewire-alsa alsa-utils alsa-ucm-conf bubblewrap font-noto kmod setpriv systemd systemd-udevd gcompat glib-networking electron shim shim-signed grub-efi shared-mime-info xkeyboard-config s6 openrc wireless-regdb; do
-              echo "## $p: $(apk policy $p 2>/dev/null | sed -n 2p)"; done
-            apk search -q dnsmasq; apk search -q font-noto | head -40; apk search -q electron; apk search -q "*typelib*"
-            apk add -s cage webkit2gtk-6.0 py3-gobject3 gtk4.0 mesa-dri-gallium mesa-egl mesa-gles eudev seatd networkmanager networkmanager-wifi wpa_supplicant nftables pipewire wireplumber pipewire-pulse alsa-utils alsa-ucm-conf bubblewrap kmod setpriv dbus | cat
-          '
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # The unpacked Debian image, from the branch experiment-bases.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: rootfs
+          run-id: 52375796650
+          github-token: ${{ github.token }}
+      - name: Build
+        run: |
+          (sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends mmdebstrap squashfs-tools xorriso mtools sbsigntool cpio zstd xz-utils qemu-system-x86 ovmf dosfstools shellcheck) > /dev/null 2>&1
+          sudo chmod 666 /dev/kvm
+          shellcheck alpine/*.sh alpine/test/*.sh $(grep -lE '^#!/bin/(ba)?sh' alpine/overlay/usr/lib/exam-kiosk/*) || true
+          mkdir debian && sudo tar -C debian -xf rootfs.tar.zst && rm rootfs.tar.zst
+          sudo --preserve-env=TRIM,COMPRESSION alpine/build.sh debian build
+          echo "::group::largest packages"
+          sudo chroot build/rootfs apk list -I --size 2>/dev/null | head -3
+          sudo awk -F: '/^P:/{p=$2} /^I:/{print $2/1e6, p}' build/rootfs/usr/lib/apk/db/installed build/rootfs/lib/apk/db/installed 2>/dev/null | sort -rn | head -45
+          echo "::endgroup::"
+      - name: Test
+        run: alpine/run-tests.sh "$PWD/build" "${{ matrix.name }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: iso-${{ matrix.name }}
+          path: out/test/exam-os.iso
+          compression-level: 0
+          retention-days: 3

@@ -1,0 +1,5 @@
+#!/bin/bash
+# Checks the hardware once the exam page is up or cannot be reached, or after 90
+# seconds if the exam screen never starts.
+until [[ -e /run/exam-session/check-hardware ]] || ((SECONDS > 90)); do sleep 0.2; done
+nice -n 10 /usr/lib/exam-kiosk/hardware-check && : > /run/started/hardware-check-done

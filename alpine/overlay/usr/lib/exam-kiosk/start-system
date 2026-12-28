@@ -1,0 +1,46 @@
+#!/bin/bash
+# Prepares the system. busybox init runs this once, and starts the services in
+# /etc/inittab when it ends. Nothing here may wait for hardware or the network.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+mkdir -p /dev/pts /dev/shm /run/{log,dbus,exam,lock,started,user,NetworkManager}
+mount -t devpts -o mode=0620,gid=5,ptmxmode=0666,nosuid,noexec devpts /dev/pts
+mount -t tmpfs -o mode=1777,nosuid,nodev shm /dev/shm
+touch /run/log/exam.log && chmod 0600 /run/log/exam.log
+exec < /dev/null >> /run/log/exam.log 2>&1
+log() { echo "start-system: $1" > /dev/kmsg; }
+log 'started'
+install -d -m 0700 -o exam -g exam /run/user/1000 /run/exam-session
+hostname exam
+ip link set lo up
+{
+  mount -t securityfs -o nosuid,nodev,noexec securityfs /sys/kernel/security
+  [[ -d /sys/firmware/efi/efivars ]] && mount -t efivarfs -o ro,nosuid,nodev,noexec efivarfs /sys/firmware/efi/efivars
+  mount -t cgroup2 -o nosuid,nodev,noexec cgroup2 /sys/fs/cgroup
+} &
+
+# Find the devices: the screen, network and input before all others.
+udevd --daemon
+{
+  udevadm trigger --type=subsystems --action=add
+  udevadm trigger --type=devices --action=add --subsystem-match={drm,net,input,tty,block}
+  udevadm trigger --type=devices --action=add
+} &
+
+# Without the firewall and the settings, neither the network nor the exam starts.
+if ! { sysctl -q -p /etc/sysctl.d/90-exam.conf && nft -f /etc/nftables.conf && /usr/lib/exam-kiosk/apply-config; }; then
+  log 'the settings or the firewall failed'
+  printf '\n\n  The exam settings could not be used. Please call the invigilator.\n' > /dev/tty1
+  exec sleep infinity
+fi
+setpriv --bounding-set=-all --no-new-privs /usr/lib/exam-kiosk/student-details /run/exam/exam.conf /run/exam \
+  < /run/initramfs/student &
+
+# Automatic tests: a virtual machine's own firmware can hand over a script, as
+# systemd's credentials do. Ignored on a real PC.
+if /usr/lib/exam-kiosk/is-virtual && grep -qa 'exam-test\.report=' /sys/firmware/dmi/tables/DMI; then
+  /usr/lib/exam-kiosk/test-hook &
+  if grep -qa 'exam-test\.prepare=' /sys/firmware/dmi/tables/DMI; then
+    until [[ -e /run/exam-test-ready ]]; do sleep 0.05; done
+  fi
+fi
+log 'done'

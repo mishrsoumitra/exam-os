@@ -1,0 +1,13 @@
+#!/bin/bash
+# service NAME FILE COMMAND...: runs a service for busybox init, which starts it
+# again whenever it ends. Waits for FILE first, unless it is "-".
+name=$1 file=$2
+shift 2
+exec < /dev/null >> /run/log/exam.log 2>&1
+if [[ -e /run/started/$name ]]; then
+  echo "$name.service: Scheduled restart"
+else
+  : > "/run/started/$name"
+fi
+[[ $file == - ]] || until [[ -e $file ]]; do sleep 0.01; done
+exec "$@"

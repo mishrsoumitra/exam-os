@@ -1,0 +1,44 @@
+# System
+alpine-baselayout
+alpine-keys
+apk-tools
+busybox
+busybox-binsh
+musl-utils
+bash
+coreutils
+findutils
+util-linux-misc
+setpriv
+kmod
+eudev
+dbus
+seatd
+nftables
+dnsmasq-dnssec-nftset
+ca-certificates-bundle
+# Network
+networkmanager
+networkmanager-wifi
+wpa_supplicant
+iproute2-minimal
+iproute2-ss
+# Sound
+alsa-utils
+alsa-ucm-conf
+pipewire
+pipewire-tools
+pipewire-pulse
+pipewire-alsa
+wireplumber
+# Display and browser
+cage
+mesa-dri-gallium
+mesa-egl
+mesa-gles
+xkeyboard-config
+python3
+py3-gobject3
+gtk4.0
+webkit2gtk-6.0
+glib-networking

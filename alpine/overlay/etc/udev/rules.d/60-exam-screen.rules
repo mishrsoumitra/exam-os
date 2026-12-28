@@ -1,0 +1,3 @@
+# start-session looks for the device manager's record of every screen connector.
+# This one only keeps a record of devices that have a tag.
+SUBSYSTEM=="drm", TAG+="exam"

@@ -1,0 +1,12 @@
+::sysinit:/usr/lib/exam-kiosk/start-system
+::respawn:/usr/lib/exam-kiosk/service syslog - syslogd -n -O /run/log/messages -s 4000 -b 0
+::respawn:/usr/lib/exam-kiosk/service dbus - dbus-daemon --system --nofork --nopidfile
+::respawn:/usr/lib/exam-kiosk/service seatd - seatd -g seat
+::respawn:/usr/lib/exam-kiosk/service exam-kiosk /run/seatd.sock /usr/lib/exam-kiosk/session
+::respawn:/usr/lib/exam-kiosk/service network /run/dbus/system_bus_socket NetworkManager --no-daemon
+::respawn:/usr/lib/exam-kiosk/service wifi /run/dbus/system_bus_socket wpa_supplicant -u -s
+::respawn:/usr/lib/exam-kiosk/service exam-dns - dnsmasq --keep-in-foreground --conf-file=/run/exam/dnsmasq.conf
+::respawn:/usr/lib/exam-kiosk/service clock - ntpd -n -p pool.ntp.org
+::respawn:/usr/lib/exam-kiosk/service power - acpid -d
+::once:/usr/lib/exam-kiosk/service exam-hardware - /usr/lib/exam-kiosk/hardware-when-ready
+::shutdown:/bin/umount -a -r
