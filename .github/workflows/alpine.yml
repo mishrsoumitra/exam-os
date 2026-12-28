@@ -43,12 +43,38 @@ jobs:
           sudo chroot build/rootfs apk list -I --size 2>/dev/null | head -3
           sudo awk -F: '/^P:/{p=$2} /^I:/{print $2/1e6, p}' build/rootfs/usr/lib/apk/db/installed build/rootfs/lib/apk/db/installed 2>/dev/null | sort -rn | head -45
           echo "::endgroup::"
-      - name: Test
-        run: alpine/run-tests.sh "$PWD/build" "${{ matrix.name }}"
+      - run: |
+          sudo tar -cf system.tar -C build squashfs.img bootfiles
+          sudo chown "$USER" system.tar
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: always()
         with:
-          name: iso-${{ matrix.name }}
-          path: out/test/exam-os.iso
+          name: system-${{ matrix.name }}
+          path: system.tar
           compression-level: 0
           retention-days: 3
+  test:
+    needs: build
+    if: "!cancelled()"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [alpine-same]
+        test: [boot, secure-boot, bios, refused, hardware-healthy, hardware-problems, hardware-app]
+    name: ${{ matrix.name }} ${{ matrix.test }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: system-${{ matrix.name }}
+      - run: |
+          (sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends mmdebstrap squashfs-tools xorriso mtools sbsigntool cpio zstd xz-utils qemu-system-x86 ovmf dosfstools) > /dev/null 2>&1
+          sudo chmod 666 /dev/kvm
+          mkdir build && sudo tar -C build -xf system.tar && rm system.tar
+          sudo chown "$USER" build
+      - name: Test
+        run: alpine/run-tests.sh "$PWD/build" "${{ matrix.name }}" "${{ matrix.test }}"

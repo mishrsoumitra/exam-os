@@ -17,7 +17,7 @@ docker run --rm -v "$root:/new" "alpine:${release#v}" sh -euc '
   for repo in main community; do echo "https://dl-cdn.alpinelinux.org/alpine/$0/$repo"; done > /tmp/repos
   mkdir -p /new/etc/apk; cp -r /etc/apk/keys /new/etc/apk/; cp /tmp/repos /new/etc/apk/repositories
   apk add -q --root /new --initdb --no-cache "$@"' "$release" "${packages[@]}"
-chroot "$root" apk info -v | sort > "$build/bootfiles/packages.manifest"
+chroot "$root" apk info --no-network -v | sort > "$build/bootfiles/packages.manifest"
 
 # Drivers, firmware and fonts are the Debian image's own, bit for bit.
 [[ -L $root/lib ]] || { echo "note: /lib and /usr/lib are separate here"; }
@@ -129,13 +129,13 @@ tidy() {
   find /usr/lib/webkitgtk-6.0 /usr/lib/gio/modules -name '*.so'
 } | tidy > /usr/lib/exam-kiosk/preload
 {
-  with_libraries /bin/{bash,kmod,busybox} /usr/bin/coreutils
+  with_libraries /bin/{bash,kmod,busybox,coreutils}
   printf '%s\n' /lib/modules/*/modules.*.bin /lib/modules/*/kernel/{fs/autofs/autofs4,net/netfilter/nf_tables}.ko*
   for name in udevd udevadm setpriv setsid nft dnsmasq dbus-daemon seatd NetworkManager wpa_supplicant ip; do
-    with_libraries "$(command -v "$name" || find /sbin /usr/libexec /usr/lib/udev /lib/udev -name "$name" -type f | head -1)"
+    with_libraries "$(command -v "$name")"
   done
   find /usr/lib/NetworkManager -name '*.so'
-  find /etc /lib/udev/rules.d /usr/lib/udev/rules.d /usr/lib/exam-kiosk -type f ! -path '/etc/apk/*'
+  find /etc /lib/udev/rules.d /usr/lib/udev/rules.d /usr/lib/exam-kiosk -type f ! -path '/etc/apk/*' 2>/dev/null || true
   sed 's,^,/,' /usr/lib/exam-kiosk/preload
   find /usr/lib/python3*/site-packages/gi -name '*.pyc'
   printf '%s\n' /usr/share/fonts/truetype/noto/NotoSans-{Regular,Bold}.ttf /usr/share/glib-2.0/schemas/gschemas.compiled
