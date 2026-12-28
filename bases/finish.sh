@@ -35,6 +35,29 @@ chroot "$root" glib-compile-schemas /usr/share/glib-2.0/schemas
 chroot "$root" fc-cache -s || true
 chroot "$root" dnsmasq --version | grep -i 'compile time' -A1 || true
 
+# The firewall as Debian starts it: early, and from the file that exam-config expects.
+# Fedora's own unit reads /etc/sysconfig/nftables.conf instead, so the rules were silently missing.
+cat > "$root/etc/systemd/system/nftables.service" << 'EOF'
+[Unit]
+Description=Firewall
+Wants=network-pre.target
+Before=network-pre.target shutdown.target
+Conflicts=shutdown.target
+DefaultDependencies=no
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+StandardInput=null
+ProtectSystem=full
+ProtectHome=true
+ExecStart=/usr/sbin/nft -f /etc/nftables.conf
+[Install]
+WantedBy=sysinit.target
+EOF
+# NetworkManager must not replace /etc/resolv.conf, which leads to exam-dns.
+printf '[main]\ndns=systemd-resolved\nrc-manager=unmanaged\n' > "$root/etc/NetworkManager/conf.d/30-names.conf"
+ln -sf /dev/null "$root/etc/udev/rules.d/90-vconsole.rules"
+
 sc() { systemctl --root="$root" "$@" 2>&1 | grep -v '^Created\|^Removed' || true; }
 sc set-default graphical.target
 for unit in exam-config exam-dns exam-kiosk nftables exam-hardware.path exam-hardware.timer NetworkManager systemd-resolved systemd-timesyncd dbus-broker; do
@@ -51,6 +74,7 @@ sc mask getty@.service serial-getty@.service console-getty.service container-get
   authselect-apply-changes.service fips-crypto-policy-overlay.service rtkit-daemon.service systemd-boot-clear-sysfail.service systemd-confext.service \
   systemd-sysext.service systemd-network-generator.service systemd-pstore.service systemd-journald-audit.socket systemd-journalctl-metrics.socket \
   systemd-report-basic.socket systemd-report-cgroup.socket systemd-report-files.socket \
+  var-lib-machines.mount systemd-machined.service systemd-machined.socket systemd-importd.socket systemd-sysupdated.socket \
   systemd-hwdb-update.service systemd-oomd.service systemd-oomd.socket man-db.timer shadow.timer archlinux-keyring-wkd-sync.timer \
   systemd-networkd-persistent-storage.service systemd-tpm2-setup.service systemd-tpm2-setup-early.service systemd-pcrmachine.service
 sc --global mask pipewire.socket pipewire.service pipewire-pulse.socket pipewire-pulse.service wireplumber.service filter-chain.service

@@ -88,7 +88,13 @@ jobs:
           sudo python3 bases/trim.py debian/rootfs laptop > /dev/null
           sudo python3 bases/trim.py /w/s/root laptop
           sudo python3 bases/match.py /w/s/root debian/rootfs /tmp/named-firmware
-          [ $NAME = arch ] || sudo bases/biggest.sh debian debian/rootfs
+          part() { sudo mksquashfs "$2" /tmp/part.img -noappend -comp zstd -Xcompression-level 19 -b 256K -quiet -no-progress "${@:4}" > /dev/null; echo "PART $1 $3 $(sudo stat -c %s /tmp/part.img)"; }
+          if [ $NAME = fedora ]; then
+            sudo bases/biggest.sh debian debian/rootfs
+            for d in usr/lib/firmware usr/lib/modules; do part debian-careful debian/rootfs/$d $d; done
+            part debian-careful debian/rootfs programs -e usr/lib/firmware usr/lib/modules
+          fi
+          part $NAME-careful /w/s/root programs -e usr/lib/firmware usr/lib/modules
           sudo bases/biggest.sh $NAME /w/s/root
           sudo bases/pack.sh /w/s/root /w/s/boot $NAME-careful zstd19 256K
           sudo bases/pack.sh /w/s/root /w/s/boot $NAME-careful-tight zstd22 1M
