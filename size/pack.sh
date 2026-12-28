@@ -3,7 +3,7 @@
 set -euo pipefail
 name=$1 comp=$2 block=$3; shift 3
 b=$PWD/build; export SOURCE_DATE_EPOCH=1798243200
-python3 size/trim.py "$b/rootfs" "$@"
+(($# == 0)) || python3 size/trim.py "$b/rootfs" "$@"
 case $comp in
   zstd19) squash=(-comp zstd -Xcompression-level 19) ;;
   zstd22) squash=(-comp zstd -Xcompression-level 22) ;;
@@ -19,4 +19,5 @@ tar -C "$b/rootfs" -cf - -T "$b/startup" | mksquashfs - "$b/start.img" -tar "${s
 echo $(($(stat -c %s "$b/start.img") / 1048576 + 1)) > "$b/bootfiles/start-size"
 BUILD_DIR=$b OUT_DIR=$PWD/out EXAM_CONF=$PWD/test/exam.conf ./build.sh iso > /dev/null
 mv out/exam-os.iso "$name.iso"
+BUILD_DIR=$b OUT_DIR=$PWD/out EXAM_CONF=$PWD/test/hardware.conf ./build.sh iso > /dev/null
 echo "RESULT $name $(stat -c %s "$name.iso") bytes, start part $(cat "$b/bootfiles/start-size") MB"

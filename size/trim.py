@@ -14,6 +14,7 @@ def drop(*patterns, base=root):
         found = glob.glob(str(base / pattern))
         if not found: missing.append(pattern)
         for path in found:
+            if not os.path.lexists(path): continue  # reached through a link and gone already
             if os.path.isdir(path) and not os.path.islink(path): shutil.rmtree(path)
             else: os.unlink(path)
     print("dropped %7.1f MB raw: %s%s" % (before - size(), " ".join(patterns)[:90], "  NOT FOUND: " + " ".join(missing) if missing else ""))

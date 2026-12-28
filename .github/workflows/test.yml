@@ -13,6 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - {name: now, comp: zstd19, block: 256K, options: ""}
           - {name: careful, comp: zstd19, block: 256K, options: "laptop"}
           - {name: careful-tight, comp: zstd22, block: 1M, options: "laptop"}
           - {name: careful-xz, comp: xz, block: 1M, options: "laptop"}
@@ -32,13 +33,50 @@ jobs:
           github-token: ${{ github.token }}
       - run: |
           sudo apt-get update -q
-          sudo apt-get install -yq --no-install-recommends mmdebstrap squashfs-tools xorriso mtools sbsigntool cpio zstd xz-utils > /dev/null
+          sudo apt-get install -yq --no-install-recommends mmdebstrap squashfs-tools xorriso mtools sbsigntool cpio zstd xz-utils qemu-system-x86 ovmf dosfstools > /dev/null; sudo chmod 666 /dev/kvm
           mkdir build && sudo tar -C build -xf rootfs.tar.zst && rm rootfs.tar.zst
           sudo size/pack.sh ${{ matrix.name }} ${{ matrix.comp }} ${{ matrix.block }} ${{ matrix.options }}
-          sudo chown "$USER" ./*.iso
+          sudo chown -R "$USER" ./*.iso out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: iso-${{ matrix.name }}
           path: ${{ matrix.name }}.iso
           compression-level: 0
           retention-days: 3
+      - name: lockdown and hardware tests
+        run: |
+          failed=
+          python3 test/lockdown_test.py "${{ matrix.name }}.iso" results/a | tail -5 || failed+=" lockdown"
+          for kind in healthy problems app; do
+            python3 test/hardware_test.py out/exam-os.iso "results/$kind" "$kind" | tail -8 || failed+=" hardware-$kind"
+          done
+          echo "TESTS ${{ matrix.name }} failed:${failed:- none}"
+          [[ -z $failed ]]
+  time:
+    needs: pack
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends qemu-system-x86 ovmf dosfstools > /dev/null
+          sudo chmod 666 /dev/kvm
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: iso-*
+          merge-multiple: true
+      - run: |
+          ls -l ./*.iso
+          for iso in now careful careful-tight careful-xz nonvidia-xz no3d-tight no3d-nonvidia-xz floor-xz; do
+            [[ -e $iso.iso ]] || continue
+            python3 test/boot_time.py "$iso.iso" "results/$iso" --starts 4 > log.txt 2>&1 || true
+            echo "TIME $iso $(grep -E '^\| [0-9]' log.txt | grep -oE '\*\*[0-9.]+' | tr -d '*' | tr '\n' ' ') $(grep -m1 -o 'Processor: .*' log.txt)"
+          done
