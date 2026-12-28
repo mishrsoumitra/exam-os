@@ -20,7 +20,7 @@ jobs:
       - name: Fedora
         run: |
           sudo docker run --rm --privileged -v "$PWD:/src:ro" -v /w/f:/w fedora:45 bash /src/bases/fedora-inside.sh
-          for f in shimx64 grubx64; do echo "== $f"; sbverify --list /w/f/boot/$f.efi | grep -E 'signature|issuer'; done; sbverify --list /w/f/boot/vmlinuz | grep -E 'signature|issuer'
+          for f in shimx64 grubx64; do echo "== $f"; sudo sbverify --list /w/f/boot/$f.efi | grep -E 'signature|issuer'; done; sudo sbverify --list /w/f/boot/vmlinuz | grep -E 'signature|issuer'
           sudo cp bases/esp-grub.cfg /w/f/boot/
           sudo SOURCE_DATE_EPOCH=1798243200 early/build.sh /w/f/root /w/f/busybox /w/f/boot/initrd.img
           sudo bases/finish.sh /w/f/root /w/f/boot
@@ -33,7 +33,7 @@ jobs:
           sudo bases/finish.sh /w/a/root /w/a/boot
       - name: Largest packages
         if: success() || failure()
-        run: for b in f a; do echo "== $b $(wc -l < /w/$b/boot/packages.manifest) packages"; sort -k1 -rn /w/$b/boot/packages.manifest | head -45; done
+        run: for b in f a; do echo "== $b $(wc -l < /w/$b/boot/packages.manifest) packages"; sed 's/\.[0-9]* MiB/000000/;s/\.[0-9]* KiB/000/;s/\.00 B//' /w/$b/boot/packages.manifest | sort -rn | head -40; done
       - name: Hardware coverage against the Debian image
         if: success() || failure()
         env: {GH_TOKEN: "${{ github.token }}"}
