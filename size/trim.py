@@ -93,7 +93,7 @@ if "laptop" in options:
     # routers, phones, TV boxes and servers
     drop("ath10k/WCN3990", "ath10k/QCA4019", "ath10k/QCA9984", "ath10k/QCA9888", "ath10k/QCA99X0", "ath11k/IPQ*", "ath11k/QCN9074", "ath11k/WCN6750",
          "ath12k/IPQ*", "ath12k/QCN*", "mediatek/mt8*", "mediatek/mt798*", "mediatek/mt7996", "mediatek/mt7915*", "mediatek/mt7916*", "mediatek/mt7615*",
-         "mediatek/mt7622*", "ti", "ti-connectivity", "arm", "cnm", "amphion", "powervr", "meson", "rockchip", "cadence", "moxa", "cxgb*", "aeonsemi", "airoha",
+         "mediatek/mt7622*", "ti-connectivity", "arm", "cnm", "amphion", "powervr", "meson", "rockchip", "cadence", "moxa", "cxgb*", "aeonsemi", "airoha",
          "morsemicro", "wfx", "ueagle-atm", "nvidia/tegra*", "nxp", "libertas", "mwl8k", "go7007", "dvb*", "v4l*", "as102*", "hfi1*", base=fw)
     drop("amdgpu/aldebaran*", "amdgpu/arcturus*", "amdgpu/gc_9_4_*", "amdgpu/gc_9_5_*", "amdgpu/sdma_4_4_*", "amdgpu/psp_13_0_6*", "amdgpu/psp_13_0_12*",
          "amdgpu/psp_13_0_14*", "amdgpu/vcn_4_0_3*", "amdgpu/vcn_5_0_1*", base=fw)
@@ -106,6 +106,10 @@ if "laptop" in options:
     for path in fonts.iterdir():
         if not good.fullmatch(path.stem): path.unlink()
     print("dropped %7.1f MB raw: fonts of rare scripts" % (before - size()))
+    # The same list as in customize.sh. "ti" holds the speaker files of many laptops.
+    for kind in """amdgpu ath10k ath11k ath12k brcm/brcmfmac i915 xe intel/ibt- intel/sof iwlwifi mediatek/BT_ mediatek/WIFI_ mrvl nvidia
+            qca/ rtl_bt/ rtw88/ rtw89/ cirrus/cs35l TAS2XXX ti/audio/tas2781/TAS2XXX""".split():
+        if not any(os.path.exists(f) for f in glob.glob(str(fw / kind) + "*")) and not list(fw.rglob(kind + "*")): sys.exit("missing firmware: " + kind)
 if "nonvidia" in options:
     drop("nvidia/*/gsp/*", base=fw)
 if "no3d" in options:

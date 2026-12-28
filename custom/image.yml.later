@@ -4,7 +4,7 @@ name: Custom images
 on:
   push:
     branches: [claude/project-thread-15jgc0]
-    paths: [.github/workflows/image.yml, custom/assemble.sh, custom/inventory.sh, custom/overlay/**, custom/programs-run, overlay/**, test/**, size/**]
+    paths: [.github/workflows/image.yml, custom/assemble.sh, custom/inventory.sh, custom/overlay/**, custom/programs-run, overlay/**, test/**, size/**, early/**, build.sh]
 permissions:
   contents: read
   actions: read
@@ -24,8 +24,10 @@ jobs:
       matrix:
         include:
           - {name: debian, webkit: "", options: ""}
+          - {name: debian-smaller, webkit: "", options: laptop}
           - {name: custom-same, webkit: 2.54.6, options: ""}
           - {name: custom-smaller, webkit: 2.54.6, options: laptop}
+          - {name: custom-smaller-split, webkit: 2.54.6, options: laptop split}
           - {name: custom-old-browser, webkit: 2.52.4, options: ""}
     steps:
       - &checkout
@@ -75,7 +77,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        name: [custom-same, custom-smaller, custom-old-browser]
+        name: [custom-same, custom-smaller, custom-smaller-split, custom-old-browser]
     steps:
       - *checkout
       - &tools
@@ -84,7 +86,7 @@ jobs:
           sudo apt-get install -yq --no-install-recommends qemu-system-x86 ovmf dosfstools > /dev/null
           sudo chmod 666 /dev/kvm
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with: {pattern: "*-${{ matrix.name }}", merge-multiple: true}
+        with: {pattern: "{iso,more}-${{ matrix.name }}", merge-multiple: true}
       - name: Lockdown, refusals and hardware check
         env:
           NAME: ${{ matrix.name }}
@@ -121,7 +123,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with: {pattern: "iso-*", merge-multiple: true}
       - run: |
-          for iso in debian custom-same custom-smaller custom-old-browser; do
+          for iso in debian debian-smaller custom-same custom-smaller custom-smaller-split custom-old-browser; do
             [[ -e $iso.iso ]] || continue
             python3 test/boot_time.py "$iso.iso" "results/$iso" --starts 4 > log.txt 2>&1 || true
             echo "TIME $iso $(grep -E '^\| [0-9]' log.txt | grep -oE '\*\*[0-9.]+' | tr -d '*' | tr '\n' ' ') $(grep -m1 -o 'Processor: .*' log.txt) $(grep -a FAILED log.txt)"

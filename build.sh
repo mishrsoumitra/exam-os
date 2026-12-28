@@ -73,7 +73,7 @@ pack_rootfs() {
   tar -C "$build/rootfs" -cf - -T "$build/bootfiles/startup" |
     mksquashfs - "$build/start.img" -tar "${squash[@]}"
   echo $(($(stat -c %s "$build/start.img") / 1048576 + 1)) > "$build/bootfiles/start-size"
-  rm -rf --one-file-system "${build:?}/rootfs"
+  : keep rootfs
   rm "${build:?}/start.img" "${build:?}/sort"
 }
 
@@ -109,6 +109,7 @@ build_iso() {
   cp "$bootfiles/eltorito.img" "$iso/boot/grub/i386-pc/"
   ln "$build/squashfs.img" "$iso/LiveOS/squashfs.img" 2>/dev/null || cp "$build/squashfs.img" "$iso/LiveOS/"
   cp "$bootfiles/start-size" "$iso/LiveOS/"
+  [[ ! -e $build/drivers.img ]] || cp "$build/drivers.img" "$iso/LiveOS/"
   install -m 0644 "$conf" "$iso/exam.conf"
 
   local esp=$build/esp.img
