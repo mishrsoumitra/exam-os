@@ -4,7 +4,7 @@ name: Custom images
 on:
   push:
     branches: [claude/project-thread-15jgc0]
-    paths: [.github/workflows/image.yml, custom/assemble.sh, custom/inventory.sh, custom/overlay/**, custom/programs-run-*, overlay/**, test/**, size/**, early/**, build.sh]
+    paths: [.github/workflows/image.yml, custom/assemble.sh, custom/inventory.sh, custom/overlay/**, custom/programs-run-*, custom/repairs-run, overlay/**, test/**, size/**, early/**, build.sh]
 permissions:
   contents: read
   actions: read
@@ -30,12 +30,15 @@ jobs:
         with:
           persist-credentials: false
       - id: run
-        run: echo "programs=$(cat "custom/programs-run-${{ matrix.webkit }}" 2>/dev/null)" >> "$GITHUB_OUTPUT"
+        run: echo "programs=$(cat "custom/programs-run-${{ matrix.webkit }}" 2>/dev/null)" >> "$GITHUB_OUTPUT"; echo "repairs=$(cat custom/repairs-run)" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with: {name: rootfs, run-id: "${{ env.DEBIAN_RUN }}", github-token: "${{ github.token }}"}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         if: matrix.webkit
         with: {name: "programs-${{ matrix.webkit }}", run-id: "${{ steps.run.outputs.programs }}", github-token: "${{ github.token }}"}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: matrix.webkit
+        with: {name: repairs, run-id: "${{ steps.run.outputs.repairs }}", github-token: "${{ github.token }}"}
       - name: Put together and pack
         env:
           NAME: ${{ matrix.name }}
@@ -46,7 +49,7 @@ jobs:
           sudo apt-get install -yq --no-install-recommends squashfs-tools xorriso mtools sbsigntool cpio zstd xz-utils mmdebstrap libglib2.0-bin > /dev/null
           mkdir debian build && sudo tar -C debian -xf rootfs.tar.zst && rm rootfs.tar.zst
           if [[ $WEBKIT ]]; then
-            mkdir programs && sudo tar -C programs -xf programs.tar.zst
+            mkdir programs && sudo tar -C programs -xf programs.tar.zst && sudo mv repairs.tar programs/
             sudo custom/assemble.sh programs debian build
             sudo custom/inventory.sh build/rootfs
             for unit in build/rootfs/etc/systemd/system/*.wants/*; do echo "ENABLED ${unit#build/rootfs/etc/systemd/system/}"; done

@@ -1,7 +1,8 @@
 #!/bin/bash
 # assemble.sh PROGRAMS DEBIAN BUILD
 # Puts the exam system together in BUILD/rootfs and BUILD/bootfiles:
-#   PROGRAMS  folder with rootfs.tar and getent, from programs.yml
+#   PROGRAMS  folder with rootfs.tar and getent, from programs.yml, and
+#             repairs.tar, from repairs.yml
 #   DEBIAN    folder with the rootfs and bootfiles of the Debian image. Only its
 #             drivers, firmware, fonts, sound profiles and signed boot files are used.
 set -euo pipefail
@@ -13,6 +14,9 @@ root=$build/rootfs bootdir=$build/bootfiles
 
 mkdir -p "$root" "$bootdir"
 tar -C "$root" -xf "$programs/rootfs.tar"
+# Mesa and dnsmasq as repairs.yml built them again.
+rm -f "$root"/usr/lib/libgallium*
+tar -C "$root" --no-same-owner --exclude=./usr/lib/pkgconfig -xf "$programs/repairs.tar"
 install -m 0755 "$programs/getent" "$root/usr/bin/getent"
 
 # Tools for developers, and data that nothing here reads.
@@ -28,6 +32,8 @@ cp -a "$debian"/usr/lib/firmware/. "$root/usr/lib/firmware/"
 cp -a "$debian/usr/share/fonts/truetype/noto" "$root/usr/share/fonts/truetype/"
 rm -rf "${root:?}/usr/share/alsa/ucm2"
 cp -a "$debian/usr/share/alsa/ucm2" "$root/usr/share/alsa/"
+mkdir -p "$root/usr/lib/locale"
+cp -a "$debian/usr/lib/locale/C.utf8" "$root/usr/lib/locale/"
 # These two are links into a folder that only Debian has.
 for file in regulatory.db regulatory.db.p7s; do
   rm -f "${root:?}/usr/lib/firmware/$file"
