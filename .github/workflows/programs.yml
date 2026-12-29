@@ -42,6 +42,8 @@ jobs:
           git init -q /opt/br/buildroot && cd /opt/br/buildroot
           git fetch -q --depth 1 https://gitlab.com/buildroot.org/buildroot.git "$BUILDROOT" && git checkout -q FETCH_HEAD
           cp -r "$GITHUB_WORKSPACE/custom" /opt/br/custom
+          # Older than any package that is done, or make would build some of them again.
+          find /opt/br/buildroot /opt/br/custom -exec touch -h -d 2026-01-01 {} +
           docker build -q -t br "$GITHUB_WORKSPACE/custom"
           printf '#!/bin/bash\nexec docker run --rm --init -u "$(id -u):$(id -g)" -e HOME -v "$HOME:$HOME" -v /opt/br:/opt/br -w /opt/br/out br "$@"\n' > /opt/br/in && chmod +x /opt/br/in
           mkdir -p /opt/br/out
