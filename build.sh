@@ -20,7 +20,7 @@ label=EXAMOS
 die() { echo "error: $*" >&2; exit 1; }
 [[ $EUID -eq 0 ]] || die "run this with sudo"
 [[ $(uname -m) == x86_64 ]] || die "build on an x86-64 machine"
-for tool in mmdebstrap mksquashfs xorriso mformat mcopy sbverify cpio zstd xz; do
+for tool in mmdebstrap mksquashfs xorriso mformat mcopy sbverify cpio zstd xz modinfo depmod; do
   command -v "$tool" >/dev/null || die "missing $tool, see README.md for the packages to install"
 done
 
@@ -136,7 +136,7 @@ build_iso() {
 }
 
 case ${1:-all} in
-  all) build_rootfs; pack_rootfs; build_iso ;;
+  all) build_rootfs; "$here/trim.py" "$build/rootfs" "$build/bootfiles/startup"; pack_rootfs; build_iso ;;
   iso) build_iso ;;
   *) die "usage: sudo ./build.sh [all|iso]" ;;
 esac
