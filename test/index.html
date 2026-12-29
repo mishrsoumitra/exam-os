@@ -11,6 +11,8 @@ const results = [];
 const note = m => { results.push(m); document.getElementById('r').innerText = results.join('\n'); seen(m); };
 document.getElementById('t').addEventListener('input', e => seen('typed ' + e.target.value));
 document.addEventListener('visibilitychange', () => seen('visibility ' + document.visibilityState));
+addEventListener('blur', () => seen('page lost the keyboard'));
+addEventListener('resize', () => seen('page height ' + innerHeight));
 note('page loaded, ' + innerWidth + 'x' + innerHeight + ', zoom ' + devicePixelRatio);
 note('camera API: ' + (navigator.mediaDevices ? 'present' : 'absent'));
 note('popup: ' + (window.open('http://10.0.2.2:8000/popup') ? 'opened' : 'refused'));

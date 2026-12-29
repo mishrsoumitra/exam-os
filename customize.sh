@@ -22,6 +22,7 @@ chroot "$root" /usr/lib/x86_64-linux-gnu/glib-2.0/glib-compile-schemas /usr/shar
 
 systemctl --root="$root" set-default graphical.target
 systemctl --root="$root" enable exam-config.service exam-dns.service exam-kiosk.service nftables.service \
+  exam-hardware.path exam-hardware.timer \
   NetworkManager.service systemd-resolved.service systemd-timesyncd.service
 # No text logins, no reboot by Ctrl+Alt+Del, no background maintenance.
 systemctl --root="$root" mask getty@.service serial-getty@.service console-getty.service \
@@ -35,7 +36,10 @@ systemctl --root="$root" mask user@.service
 systemctl --root="$root" mask ldconfig.service systemd-journal-catalog-update.service \
   systemd-update-done.service systemd-sysusers.service systemd-binfmt.service \
   NetworkManager-dispatcher.service systemd-pcrphase.service \
-  systemd-pcrphase-sysinit.service
+  systemd-pcrphase-sysinit.service alsa-restore.service alsa-state.service
+# The sound programs that run-apps starts belong to the exam session.
+systemctl --root="$root" --global mask pipewire.socket pipewire.service pipewire-pulse.socket \
+  pipewire-pulse.service wireplumber.service filter-chain.service
 
 # Let the login services, which the exam session needs, start without waiting for
 # the rest of the basic system.

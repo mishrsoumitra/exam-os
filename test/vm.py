@@ -28,8 +28,8 @@ def send(name, data):
     urllib.request.urlopen(host + name, data=data)
 send("uptime.txt", str(time.clock_gettime(time.CLOCK_BOOTTIME)).encode())
 send("analyze.txt", subprocess.run(["systemd-analyze", "time"], stdout=subprocess.PIPE).stdout)
-script = urllib.request.urlopen(host + "guest-checks.sh").read()
 if CHECKS:
+    script = urllib.request.urlopen(host + CHECKS).read()
     send("checks.txt", subprocess.run(["bash"], input=script, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout)
 send("dmesg.txt", subprocess.run(["dmesg"], stdout=subprocess.PIPE).stdout)
 send("journal.txt", journal())
@@ -56,9 +56,14 @@ def student_block(details):
 
 class Machine:
     """One start of the ISO. The image itself is not changed: the reporter is
-    handed to it by QEMU, sleeps until the start is over, then sends results."""
+    handed to it by QEMU, sleeps until the start is over, then sends results.
 
-    def __init__(self, iso, work, bios=False, checks=True, cpus=4, student=STUDENT):
+    `checks` is the script from this folder to run then, or True for guest-checks.sh. `devices` are more QEMU
+    options. `prepare` is Python code that runs as root in the image before the
+    exam opens, to set up pretend devices."""
+
+    def __init__(self, iso, work, bios=False, checks=True, cpus=4, student=STUDENT,
+                 devices=(), prepare=""):
         self.work = pathlib.Path(work)
         self.work.mkdir(parents=True)
         self.firmware_done = None
@@ -87,12 +92,23 @@ class Machine:
             command += ["-global", "driver=cfi.pflash01,property=secure,value=on",
                         "-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={OVMF}/OVMF_CODE_4M.ms.fd",
                         "-drive", f"if=pflash,format=raw,unit=1,file={self.work / 'vars.fd'}"]
-        code = base64.b64encode(GUEST.replace("CHECKS", str(checks)).encode()).decode()
+        if checks is True:
+            checks = "guest-checks.sh"
+        code = base64.b64encode(GUEST.replace("CHECKS", repr(checks)).encode()).decode()
         unit = ("[Unit]\nAfter=exam-kiosk.service\n[Service]\nType=exec\nExecStartPre=/usr/bin/sleep 15\n"
                 "TimeoutStartSec=infinity\n"
                 f"ExecStart=/usr/bin/python3 -c \"import base64; exec(base64.b64decode('{code}'))\"\n")
         command += credential("systemd.extra-unit.exam-report.service", unit)
-        command += credential("systemd.unit-dropin.multi-user.target", "[Unit]\nWants=exam-report.service\n")
+        wanted = "exam-report.service"
+        if prepare:
+            code = base64.b64encode(prepare.encode()).decode()
+            command += credential("systemd.extra-unit.exam-prepare.service",
+                                  "[Unit]\nAfter=exam-config.service\nBefore=exam-kiosk.service\n"
+                                  "[Service]\nType=notify\nNotifyAccess=all\n"
+                                  f"ExecStart=/usr/bin/python3 -c \"import base64; exec(base64.b64decode('{code}'))\"\n")
+            wanted += " exam-prepare.service"
+        command += credential("systemd.unit-dropin.multi-user.target", f"[Unit]\nWants={wanted}\n")
+        command += devices
 
         self.server = subprocess.Popen([sys.executable, HERE / "server.py", self.work])
         time.sleep(1)

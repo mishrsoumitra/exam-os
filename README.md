@@ -71,6 +71,27 @@ The proctor app is started again within a few seconds if it stops. The exam does
 
 An app can start before the network is up, so it must retry its first connection. If it closes or crashes it is started again after a second. It must not ask for full screen before its window first appears, because that crashes the display program (`cage` 0.2.1). It fills the screen anyway. The student account can only reach web ports (80, 443, and the port in `EXAM_URL`) on allowed hosts. An app that uses other ports, such as video calls, needs a change in `overlay/etc/nftables.conf`.
 
+## Hardware check
+
+At every start, once the exam page is on screen, `hardware-check` tests the laptop. It starts only after the page is drawn, so it takes nothing from the 5 seconds. If the page cannot be reached, it starts then. With an app from the `apps` folder, it starts 10 seconds after the app.
+
+| Device | What is tested |
+|---|---|
+| Display | The screen runs on the graphics chip's own driver |
+| Wi-Fi | The adapter switches on, and has joined the network in `exam.conf` (not needed if a cable is in use) |
+| Bluetooth | The adapter switches on, has an address, and supports Bluetooth Low Energy. It is then switched off again |
+| Camera | It delivers a picture. The picture is thrown away. The camera light can blink |
+| Microphone | One second can be recorded. The recording is thrown away |
+| Speakers | They accept sound. The test plays silence, so nobody has heard them |
+
+If all is well, nothing is shown. Otherwise a message names each problem and what to do, and says whether the device is missing, switched off, or found but not working. It is only reported after about 20 seconds of trying, because some drivers load late. In the browser the message sits above the page and typing goes on. With an app from the `apps` folder, it covers the app until it is closed. The log has a line for every device: `journalctl -u exam-hardware`.
+
+`CHECK_HARDWARE` in `exam.conf` lists what to test.
+
+**An app that uses the camera must try again if the camera is busy.** The check holds it for a second or two shortly after the start.
+
+**Bluetooth connections are blocked.** The image has no pairing software, and the student account cannot switch the adapter on. Detecting hall devices would need one more part, which is not built: a small system service that listens for their signals, or sends the student's, and passes the result to the app.
+
 ## Tests
 
 Every pull request runs all of these on GitHub:
@@ -80,6 +101,7 @@ Every pull request runs all of these on GitHub:
 | **Boots fast** (critical), `test/boot_time.py` | Any of 3 starts takes more than 5 seconds |
 | Lockdown, `test/lockdown_test.py`, with Secure Boot and with old-style BIOS | Any escape works: 20 shortcuts, leaving the exam site, internal disk, unlisted hosts, admin rights, login prompts, first-start questions |
 | No exam without a student | The exam opens from a stick without the details its address names |
+| Hardware check, `test/hardware_test.py`, with the kernel's pretend devices | A working, missing or broken device is reported wrongly, the check starts before the exam page, the message disturbs typing, or an app has no sound |
 | Virtual machine refusal | The image opens the exam in a virtual machine |
 | Unit tests, `test/unit_test.py` | Settings, page rules, proctor restart or shipped defaults change behaviour |
 
@@ -91,6 +113,8 @@ python3 -m unittest discover -v -s test -p unit_test.py
 sudo OUT_DIR=/tmp/exam-test EXAM_CONF=test/exam.conf ./build.sh iso
 python3 test/boot_time.py /tmp/exam-test/exam-os.iso /tmp/results/boot
 python3 test/lockdown_test.py /tmp/exam-test/exam-os.iso /tmp/results/lockdown
+sudo OUT_DIR=/tmp/hardware-test EXAM_CONF=test/hardware.conf ./build.sh iso
+python3 test/hardware_test.py /tmp/hardware-test/exam-os.iso /tmp/results/hardware problems
 ```
 
 ### What the 5 seconds cover
@@ -126,7 +150,10 @@ About 205 MB is read from the stick before the exam page shows. By arithmetic al
 
 **Features**
 - Wi-Fi works only for the one network in `exam.conf`. There is no on-screen network picker, and no company-style (802.1X) or hotel-style login. Wi-Fi has not been tested at all.
-- Camera, microphone, file upload, downloads and printing are off in the browser. Sound is not set up.
+- Camera, microphone, sound, file upload, downloads and printing are off in the built-in browser. Apps from the `apps` folder can use the camera, microphone and speakers.
+- The hardware check has only met pretend devices. No real camera, Wi-Fi, Bluetooth adapter, microphone or speaker has been tested yet.
+- Some recent Intel laptops have a camera behind an image processor (IPU6 or newer) that this system cannot use. The check says so.
+- A Wi-Fi adapter on USB without a driver is reported as missing, because nothing tells it apart from other USB devices.
 - The built-in browser uses WebKit (Safari's engine), not Chrome. Test your exam site in it.
 - Power button shuts down. There is no other way out.
 

@@ -13,6 +13,7 @@ start = time.time()
 # This computer's own address: open to the guest, but not in its exam.conf.
 probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 probe.connect(("192.0.2.1", 9))
+FILES = ("index.html", "guest-checks.sh", "hardware-checks.sh")
 OWN_ADDRESS = probe.getsockname()[0]
 
 
@@ -25,7 +26,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         self.log(urllib.parse.unquote(self.path))
-        name = {"/": "index.html", "/guest-checks.sh": "guest-checks.sh"}.get(self.path.partition("?")[0])
+        name = self.path.partition("?")[0].strip("/") or "index.html"
+        name = name if name in FILES else None
         body = (here / name).read_bytes() if name else b"ok"
         body = body.replace(b"@OWN_ADDRESS@", OWN_ADDRESS.encode())
         self.send_response(200)

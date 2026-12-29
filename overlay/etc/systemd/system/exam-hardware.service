@@ -1,0 +1,13 @@
+[Unit]
+Description=Check the laptop's display, Wi-Fi, Bluetooth, camera and sound
+# Started by exam-hardware.path once the exam page is on screen or could not be
+# reached, or 10 seconds after an app from the apps folder starts, so that it takes
+# no time from the start. exam-hardware.timer is the fallback. Do not enable it for a target or order it before exam-kiosk.service.
+
+[Service]
+Type=oneshot
+# Stays "active" afterwards, so that it runs only once.
+RemainAfterExit=yes
+Nice=10
+TimeoutStartSec=90
+ExecStart=/usr/lib/exam-kiosk/hardware-check
