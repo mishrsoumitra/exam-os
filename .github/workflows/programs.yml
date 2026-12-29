@@ -4,7 +4,7 @@ name: Custom programs
 on:
   push:
     branches: [claude/project-thread-15jgc0]
-    paths: [.github/workflows/programs.yml, custom/exam_defconfig, custom/Config.in, custom/external.*, custom/Dockerfile, custom/resume-run]
+    paths: [.github/workflows/programs.yml, custom/exam_defconfig, custom/Config.in, custom/external.*, custom/Dockerfile, custom/resume-run, custom/base-run]
 permissions:
   contents: read
   actions: read
@@ -12,7 +12,20 @@ env:
   # Branch 2026.11.x, 2026-12-23
   BUILDROOT: d315b345a1b68487e7ebac9fb7be0949d57ec327
 jobs:
+  # A finished base can be used again: custom/base-run names its run.
+  pick:
+    runs-on: ubuntu-24.04
+    outputs:
+      base: ${{ steps.pick.outputs.base }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - id: pick
+        run: '[[ ! -e custom/base-run ]] || echo "base=$(cat custom/base-run)" >> "$GITHUB_OUTPUT"'
   base:
+    needs: pick
+    if: "!needs.pick.outputs.base"
     name: Everything except the browser engine
     runs-on: ubuntu-24.04
     timeout-minutes: 355
@@ -76,7 +89,8 @@ jobs:
         with: {name: base, path: base.tar.zst, compression-level: 0, retention-days: 5}
   browser:
     name: Browser engine ${{ matrix.webkit }}
-    needs: base
+    needs: [pick, base]
+    if: "!cancelled() && (needs.pick.outputs.base || needs.base.result == 'success')"
     runs-on: ubuntu-24.04
     timeout-minutes: 358
     strategy:
@@ -88,7 +102,7 @@ jobs:
       - *checkout
       - *space
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with: {name: base}
+        with: {name: base, run-id: "${{ needs.pick.outputs.base || github.run_id }}", github-token: "${{ github.token }}"}
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with: {path: "~/ccache", key: "ccache-${{ matrix.webkit }}-${{ github.run_id }}", restore-keys: "ccache-${{ matrix.webkit }}-"}
       - name: Build
@@ -104,7 +118,7 @@ jobs:
           fi
           cd /opt/br/out
           start=$SECONDS
-          timeout 325m /opt/br/in make > ../browser.log 2>&1 || { grep -a -n -m5 -iE 'error:|CMake Error' -A6 ../browser.log; tail -60 ../browser.log; exit 1; }
+          timeout 325m /opt/br/in make > ../browser.log 2>&1 || { echo FAILED PACKAGES; grep -a -n -m8 -iE ' error:|^FAILED:|CMake Error' -A6 ../browser.log || true; tail -60 ../browser.log; exit 1; }
           echo "BROWSER BUILD $WEBKIT $(( (SECONDS - start) / 60 )) minutes"; ls -l images; df -h /
           cp images/rootfs.tar "$GITHUB_WORKSPACE/" && /opt/br/in make -s show-info > "$GITHUB_WORKSPACE/show-info.json" && cp .config "$GITHUB_WORKSPACE/buildroot.config"
           cp host/x86_64-buildroot-linux-gnu/sysroot/usr/bin/getent "$GITHUB_WORKSPACE/"
