@@ -89,7 +89,7 @@ for unit in dbus.service dbus.socket systemd-logind.service user-runtime-dir@.se
     "$root/usr/lib/systemd/system/$unit" > "$root/etc/systemd/system/$unit"
 done
 mkdir -p "$root/etc/systemd/system-generators"
-for generator in systemd-{factory-reset,fstab,getty,gpt-auto,hibernate-resume,rc-local,ssh,system-update,sysv,tpm2,debug,run,import}-generator; do
+for generator in systemd-{factory-reset,fstab,getty,gpt-auto,hibernate-resume,rc-local,ssh,system-update,sysv,tpm2,run,import}-generator; do
   ln -sf /dev/null "$root/etc/systemd/system-generators/$generator"
 done
 
