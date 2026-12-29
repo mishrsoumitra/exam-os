@@ -1,0 +1,28 @@
+#!/bin/bash
+# Process 1 of the main system, for a moment: starts two background jobs that
+# save time, then becomes systemd.
+export PATH=/usr/sbin:/usr/bin
+log() { echo "exam-first: $1" > /dev/kmsg; }
+
+# Read everything the start needs in one sweep, which is the fastest way to read
+# a stick. build.sh put those files first in the system image. Then unpack the
+# browser's files on all processor cores.
+{
+  cd /run/initramfs/live/LiveOS && dd if=squashfs.img bs=1M count="$(< start-size)"
+  log 'start-up files read'
+  cd / && xargs -P 4 -n 6 cat < /usr/lib/exam-kiosk/preload
+  log 'browser unpacked'
+} < /dev/null > /dev/null 2>&1 &
+
+# Load the drivers of the screen (PCI class 03) and network (02) now. Otherwise
+# they wait their turn among all other devices.
+{
+  drivers=()
+  for device in /sys/bus/pci/devices/*; do
+    [[ $(< "$device/class") == 0x0[23]* ]] && drivers+=("$(< "$device/modalias")")
+  done
+  ((${#drivers[@]})) && modprobe -qab "${drivers[@]}"
+  log 'screen and network drivers loaded'
+} < /dev/null > /dev/null 2>&1 &
+
+exec /sbin/init

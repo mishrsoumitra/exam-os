@@ -1,10 +1,45 @@
 #!/usr/bin/python3 -I
-"""One full-screen web page, limited to the exam's hosts, with no browser UI."""
-import os
-import sys
-from urllib.parse import urlsplit
+"""One full-screen web page, limited to the exam's hosts, with no browser UI.
 
-import gi
+Loading the browser takes a while, so start-session runs "kiosk --early" before
+the screen is ready. The screen manager then runs plain "kiosk", which hands its
+screen to the early one and waits for it to end. Without an early one, it opens
+the page itself.
+"""
+import os
+import socket
+import sys
+
+EARLY = "/run/user/%d/exam-early" % os.getuid()
+
+
+def hand_over(path=EARLY):
+    """Gives the screen's name to the early process. Returns once that has ended."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as early:
+        try:
+            early.connect(path)
+            early.sendall(os.environ["WAYLAND_DISPLAY"].encode())
+            early.shutdown(socket.SHUT_WR)
+            return early.recv(1) == b""
+        except (OSError, KeyError):
+            return False
+
+
+if __name__ == "__main__" and "--early" not in sys.argv and hand_over():
+    sys.exit(1)
+
+import time  # noqa: E402
+from urllib.parse import urlsplit  # noqa: E402
+
+if __name__ == "__main__" and "--early" in sys.argv:
+    # Listen before loading, so that hand_over() finds this process in any case.
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    if os.path.exists(EARLY):
+        os.unlink(EARLY)
+    listener.bind(EARLY)
+    listener.listen(1)
+
+import gi  # noqa: E402
 
 gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
@@ -13,6 +48,8 @@ from gi.repository import Gdk, Gio, GLib, Gtk, WebKit  # noqa: E402
 
 CONFIG = "/run/exam/exam.conf"
 RETRY_SECONDS = 3
+NETWORK_WAIT_SECONDS = 10
+FIRMWARE_TIMES = "/sys/firmware/acpi/fpdt/boot"
 
 
 def read_config(path):
@@ -66,11 +103,42 @@ def pick_zoom(setting, monitor):
     return min(max(round(dpi / 120 * 4) / 4, 1.0), 3.0)
 
 
+def read_text(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            return handle.read().strip()
+    except OSError:
+        return ""
+
+
+def boot_times(shown, times=FIRMWARE_TIMES):
+    """Splits the start-up into firmware, boot loader and exam OS seconds.
+
+    `shown` is when the exam appeared, in seconds since Linux started. The first
+    two come from the PC's firmware and are None where it does not report them.
+    """
+    try:
+        launch = int(read_text(f"{times}/bootloader_launch_ns")) / 1e9
+        handover = int(read_text(f"{times}/exitbootservice_end_ns")) / 1e9
+    except ValueError:
+        return None, None, shown
+    if not 0 < launch < handover:
+        return None, None, shown
+    return launch, handover - launch, shown
+
+
+def network_ready(routes="/proc/net/route", resolver="/run/systemd/resolve/resolv.conf"):
+    """True once the PC has a way out of its own network and a name server."""
+    has_route = any(line.split()[1:2] == ["00000000"] for line in read_text(routes).splitlines())
+    return has_route and "\nnameserver " in "\n" + read_text(resolver)
+
+
 class Kiosk(Gtk.Application):
     def __init__(self, config):
         super().__init__(flags=Gio.ApplicationFlags.NON_UNIQUE)
         self.config = config
         self.retry_uri = None
+        self.shown = False
 
     def do_activate(self):
         self.message = Gtk.Label(wrap=True, justify=Gtk.Justification.CENTER)
@@ -131,7 +199,17 @@ class Kiosk(Gtk.Application):
         self.view.connect("load-failed-with-tls-errors", self.on_tls_failed)
         self.view.connect("web-process-terminated", self.on_crash)
         self.layers.set_child(self.view)
+        # Opening the page before the network is up would fail, and cost a whole
+        # retry interval. Looking at two local files is cheap and bothers no server.
+        self.deadline = time.monotonic() + NETWORK_WAIT_SECONDS
+        if self.on_network_wait() == GLib.SOURCE_CONTINUE:
+            GLib.timeout_add(50, self.on_network_wait)
+
+    def on_network_wait(self):
+        if not network_ready() and time.monotonic() < self.deadline:
+            return GLib.SOURCE_CONTINUE
         self.view.load_uri(self.config["EXAM_URL"])
+        return GLib.SOURCE_REMOVE
 
     def on_decide_policy(self, view, decision, kind):
         if kind == WebKit.PolicyDecisionType.RESPONSE:
@@ -163,6 +241,33 @@ class Kiosk(Gtk.Application):
             self.retry_uri = None
             self.message.set_visible(False)
             self.view.grab_focus()
+        elif event == WebKit.LoadEvent.FINISHED and not self.shown and self.retry_uri is None:
+            self.shown = True
+            self.frames = 0
+            self.view.add_tick_callback(self.on_frame)
+
+    def on_frame(self, _view, _clock):
+        # Two frames after loading, the page has been drawn.
+        self.frames += 1
+        if self.frames < 3:
+            return GLib.SOURCE_CONTINUE
+        shown = time.clock_gettime(time.CLOCK_BOOTTIME)
+        # test/boot_time.py looks for this line.
+        print(f"exam page shown {shown:.3f} s after Linux started", file=sys.stderr, flush=True)
+        if self.config.get("SHOW_BOOT_TIME") == "yes":
+            self.show_boot_times(*boot_times(shown))
+        return GLib.SOURCE_REMOVE
+
+    def show_boot_times(self, firmware, loader, system):
+        if loader is None:
+            text = f"Exam OS: {system:.1f} s (this PC does not report boot loader time)"
+        else:
+            text = (f"Boot loader + exam OS: {loader + system:.1f} s "
+                    f"({loader:.1f} + {system:.1f}). PC firmware before that: {firmware:.1f} s")
+        text += f"\n{read_text('/sys/class/dmi/id/sys_vendor')} {read_text('/sys/class/dmi/id/product_name')}"
+        label = Gtk.Label(label=text, valign=Gtk.Align.END, halign=Gtk.Align.CENTER)
+        label.add_css_class("background")
+        self.layers.add_overlay(label)
 
     def on_load_failed(self, _view, _event, uri, error):
         if (error.matches(WebKit.NetworkError.quark(), WebKit.NetworkError.CANCELLED)
@@ -196,5 +301,20 @@ class Kiosk(Gtk.Application):
         return GLib.SOURCE_REMOVE
 
 
+def main():
+    if "--early" in sys.argv:
+        for name in ("Settings", "NetworkSession", "WebView"):
+            getattr(WebKit, name)
+        waiting, _ = listener.accept()  # stays open until this process ends
+        listener.close()
+        os.unlink(EARLY)
+        with waiting.makefile("r") as message:
+            os.environ["WAYLAND_DISPLAY"] = message.read()
+        # The toolkit looked for a screen when it was loaded, too early to find one.
+        if Gdk.Display.open(os.environ["WAYLAND_DISPLAY"]) is None:
+            return 1
+    return Kiosk(read_config(CONFIG)).run(None)
+
+
 if __name__ == "__main__":
-    sys.exit(Kiosk(read_config(CONFIG)).run(None))
+    sys.exit(main())

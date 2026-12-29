@@ -20,7 +20,7 @@ label=EXAMOS
 die() { echo "error: $*" >&2; exit 1; }
 [[ $EUID -eq 0 ]] || die "run this with sudo"
 [[ $(uname -m) == x86_64 ]] || die "build on an x86-64 machine"
-for tool in mmdebstrap mksquashfs xorriso mformat mcopy sbverify; do
+for tool in mmdebstrap mksquashfs xorriso mformat mcopy sbverify cpio zstd; do
   command -v "$tool" >/dev/null || die "missing $tool, see README.md for the packages to install"
 done
 
@@ -28,10 +28,12 @@ s=$snapshot
 SOURCE_DATE_EPOCH=$(date -u -d "${s:0:4}-${s:4:2}-${s:6:2} ${s:9:2}:${s:11:2}:${s:13:2}" +%s)
 export SOURCE_DATE_EPOCH
 mkdir -p "$build" "$out"
+[[ -r $conf ]] || die "no settings file: copy exam.example.conf to exam.conf and edit it"
 
 build_rootfs() {
   rm -rf "${build:?}/bootfiles"
-  rm -f "${build:?}/rootfs.tar" "${build:?}/squashfs.img"
+  rm -rf --one-file-system "${build:?}/rootfs"
+  rm -f "${build:?}/squashfs.img"
   mkdir -p "$build/bootfiles"
   local packages
   packages=$(grep -v '^#' "$here/packages.txt" | paste -sd,)
@@ -49,15 +51,26 @@ build_rootfs() {
     --dpkgopt='path-exclude=/usr/share/man/*' \
     --dpkgopt='path-exclude=/usr/share/doc/*' \
     --dpkgopt='path-include=/usr/share/doc/*/copyright' \
-    --essential-hook="mkdir -p \"\$1/etc/dracut.conf.d\" && cp '$here/overlay/etc/dracut.conf.d/exam.conf' \"\$1/etc/dracut.conf.d/\"" \
     --customize-hook="'$here/customize.sh' \"\$1\" '$here/overlay' '$build/bootfiles'" \
-    "$suite" "$build/rootfs.tar" \
+    "$suite" "$build/rootfs" \
     "deb $mirror $suite main universe" \
     "deb $mirror $suite-updates main universe" \
     "deb $mirror $suite-security main universe"
-  mksquashfs - "$build/squashfs.img" -tar -noappend -comp zstd -Xcompression-level 19 -b 256K \
-    -quiet -no-progress < "$build/rootfs.tar"
-  rm "${build:?}/rootfs.tar"
+}
+
+pack_rootfs() {
+  # Same file times in every build. Older ones stay: Python checks them.
+  find "$build/rootfs" -newermt "@$SOURCE_DATE_EPOCH" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
+  # Files needed at every start go first, in the order of use. "first"
+  # reads that part, "start-size" megabytes, in one go.
+  local squash=(-noappend -comp zstd -Xcompression-level 19 -b 256K -quiet -no-progress)
+  awk '{ gsub(/[ \\]/, "\\\\&"); print $0, 32767 - NR }' "$build/bootfiles/startup" > "$build/sort"
+  mksquashfs "$build/rootfs" "$build/squashfs.img" "${squash[@]}" -sort "$build/sort"
+  tar -C "$build/rootfs" -cf - -T "$build/bootfiles/startup" |
+    mksquashfs - "$build/start.img" -tar "${squash[@]}"
+  echo $(($(stat -c %s "$build/start.img") / 1048576 + 1)) > "$build/bootfiles/start-size"
+  rm -rf --one-file-system "${build:?}/rootfs"
+  rm "${build:?}/start.img" "${build:?}/sort"
 }
 
 build_iso() {
@@ -80,6 +93,7 @@ build_iso() {
   cp "$bootfiles/vmlinuz" "$bootfiles/initrd.img" "$iso/boot/"
   cp "$bootfiles/eltorito.img" "$iso/boot/grub/i386-pc/"
   ln "$build/squashfs.img" "$iso/LiveOS/squashfs.img" 2>/dev/null || cp "$build/squashfs.img" "$iso/LiveOS/"
+  cp "$bootfiles/start-size" "$iso/LiveOS/"
   install -m 0644 "$conf" "$iso/exam.conf"
 
   local esp=$build/esp.img
@@ -104,7 +118,7 @@ build_iso() {
 }
 
 case ${1:-all} in
-  all) build_rootfs; build_iso ;;
+  all) build_rootfs; pack_rootfs; build_iso ;;
   iso) build_iso ;;
   *) die "usage: sudo ./build.sh [all|iso]" ;;
 esac

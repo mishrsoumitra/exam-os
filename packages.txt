@@ -1,9 +1,6 @@
 # Kernel, firmware and boot
 linux-image-generic
 linux-firmware
-dracut
-dmsetup
-zstd
 # System
 systemd-sysv
 systemd-resolved
