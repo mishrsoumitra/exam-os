@@ -70,7 +70,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with: {name: "more-${{ matrix.name }}", path: "${{ matrix.name }}-*.iso", compression-level: 0, retention-days: 3}
   test:
-    name: Test ${{ matrix.name }}
+    name: Test ${{ matrix.name }}, ${{ matrix.part }}
     needs: pack
     if: always()
     runs-on: ubuntu-24.04
@@ -79,6 +79,7 @@ jobs:
       fail-fast: false
       matrix:
         name: [custom-old-browser]
+        part: [lockdown, bios, refused, student, healthy, problems, app]
     steps:
       - *checkout
       - &tools
@@ -88,28 +89,44 @@ jobs:
           sudo chmod 666 /dev/kvm
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with: {pattern: "{iso,more}-${{ matrix.name }}", merge-multiple: true}
-      - name: Start with messages
-        run: python3 custom/debug_start.py "${{ matrix.name }}-debug.iso" results/debug 70
       - name: Lockdown, refusals and hardware check
         env:
           NAME: ${{ matrix.name }}
+          PART: ${{ matrix.part }}
         run: |
           failed=
-          run() { echo "=== $1"; shift; "$@" || failed+=" [${*:2}]"; }
-          run lockdown python3 test/lockdown_test.py "$NAME.iso" results/secure-boot
-          run bios python3 test/lockdown_test.py "$NAME.iso" results/bios --bios
-          run refused python3 test/lockdown_test.py "$NAME-shipped.iso" results/refused --refused
-          run student python3 test/lockdown_test.py "$NAME.iso" results/no-student --no-student
-          for kind in healthy problems app; do
-            run "$kind" python3 test/hardware_test.py "$NAME-hardware.iso" "results/$kind" "$kind"
-          done
+          run() { "$@" || failed=" $PART"; }
+          case $PART in
+            lockdown) run python3 test/lockdown_test.py "$NAME.iso" results/secure-boot ;;
+            bios) run python3 test/lockdown_test.py "$NAME.iso" results/bios --bios ;;
+            refused) run python3 test/lockdown_test.py "$NAME-shipped.iso" results/refused --refused ;;
+            student) run python3 test/lockdown_test.py "$NAME.iso" results/no-student --no-student ;;
+            *) run python3 test/hardware_test.py "$NAME-hardware.iso" "results/$PART" "$PART" ;;
+          esac
           for log in results/*/journal.txt; do echo "::group::$log"; grep -aiE 'fail|error|warn|denied|not found|exam|hardware|cannot' "$log" | head -150; echo "::endgroup::"; done
           for log in results/*/serial.log; do [[ -e ${log%serial.log}journal.txt ]] || { echo "$log"; tail -c 1500 "$log"; }; done
-          echo "TESTS $NAME failed:${failed:- none}"
+          echo "TESTS $NAME $PART failed:${failed:- none}"
           [[ -z $failed ]]
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
-        with: {name: "results-${{ matrix.name }}", path: "results/**/*.[plt][nox][gt]", retention-days: 14}
+        with: {name: "results-${{ matrix.name }}-${{ matrix.part }}", path: "results/**/*.[plt][nox][gt]", retention-days: 14}
+  messages:
+    name: Messages of ${{ matrix.name }}
+    needs: pack
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [custom-old-browser]
+    steps:
+      - *checkout
+      - *tools
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with: {pattern: "more-${{ matrix.name }}", merge-multiple: true}
+      - name: Start with messages
+        run: python3 custom/debug_start.py "${{ matrix.name }}-debug.iso" results/debug 70
   time:
     name: Time all, machine ${{ matrix.machine }}
     needs: pack
