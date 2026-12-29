@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Fast tests that need no image. Run: python3 -m unittest discover -v -s test -p unit_test.py"""
 import csv
+import fnmatch
 import errno
 import hashlib
 import importlib.machinery
@@ -23,9 +24,9 @@ KIOSK = ROOT / "overlay/usr/lib/exam-kiosk"
 BOOT_LIMIT = 5.0
 
 
-def load_script(name):
+def load_script(name, folder=KIOSK):
     with mock.patch.object(sys, "dont_write_bytecode", True):
-        loader = importlib.machinery.SourceFileLoader(name.replace("-", "_"), str(KIOSK / name))
+        loader = importlib.machinery.SourceFileLoader(pathlib.Path(name).stem.replace("-", "_"), str(folder / name))
         module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
         loader.exec_module(module)
     return module
@@ -47,6 +48,7 @@ kiosk = load_kiosk()
 
 
 hardware = load_script("hardware-check")
+trim = load_script("trim.py", ROOT)
 student_details = load_script("student-details")
 
 
@@ -498,6 +500,55 @@ class RunApps(unittest.TestCase):
             time.sleep(3)
             sound = int((folder / "sound").read_text())
             self.assertFalse(os.path.exists(f"/proc/{sound}"), "sound outlived the exam")
+
+
+class Trim(unittest.TestCase):
+    """What trim.py removes from the image, on small made-up folders."""
+
+    def firmware(self, folder, files, links=()):
+        for name in files:
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).touch()
+        for name, target in links:
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).symlink_to(target)
+
+    def test_intel_wifi_keeps_the_newest_file_that_the_driver_knows(self):
+        files = {f"intel/iwlwifi/iwlwifi-{name}.ucode" for name in
+                 ("so-a0-72", "so-a0-89", "bz-b0-100", "bz-b0-c106", "bz-b0-c107", "bz-b0-c108", "8265-36", "new-c109")}
+        drop = trim.old_intel_wifi(files, {"iwlwifi-so-a0-89.ucode", "iwlwifi-bz-a0-c107.ucode", "other.bin"})
+        self.assertEqual({name.split("iwlwifi-")[1] for name in files - drop},
+                         {"so-a0-89.ucode", "bz-b0-c107.ucode", "8265-36.ucode", "new-c109.ucode"})
+
+    def test_modules_that_kept_ones_need_stay(self):
+        paths = {"uvcvideo": "drivers/media/usb/uvc/uvcvideo.ko.xz", "dvb_core": "drivers/media/dvb-core/dvb-core.ko.xz",
+                 "mxb": "drivers/media/pci/mxb.ko.xz", "helper": "drivers/crypto/helper.ko.xz",
+                 "sd_mod": "drivers/scsi/sd_mod.ko.xz", "sdx": "drivers/scsi/sd_mod_other.ko.xz"}
+        self.assertEqual(trim.modules_to_keep(paths, {"uvcvideo": ["helper"], "mxb": ["dvb_core"]}),
+                         {"uvcvideo", "helper", "sd_mod"})
+
+    def test_a_file_that_a_kept_link_points_to_is_noticed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = pathlib.Path(folder)
+            self.firmware(folder, ["ti/audio/speaker.bin", "ti/other.bin"],
+                          [("SPEAKER1.bin", "ti/audio/speaker.bin"), ("gone.bin", "ti/none.bin")])
+            self.assertEqual(trim.lost_links(folder, {"ti/audio/speaker.bin", "ti/other.bin"}),
+                             {"SPEAKER1.bin": "ti/audio/speaker.bin"})
+            self.assertEqual(trim.lost_links(folder, {"ti/other.bin"}), {})
+
+    def test_a_rule_that_matches_nothing_stops_the_build(self):
+        self.assertEqual(trim.matching({"a/b/c.bin", "ax.bin"}, ["a"]), {"a/b/c.bin"})
+        with self.assertRaises(SystemExit):
+            trim.matching({"a/b/c.bin"}, ["a", "z*"])
+
+    def test_laptop_firmware_is_on_no_list(self):
+        names = ["ti/audio/tas2781/TAS2XXX387D.bin", "TAS2XXX387D.bin", "cirrus/cs35l41-dsp1-spk-prot.bin", "qca/hpbtfw21.tlv",
+                 "ath11k/WCN6855/hw2.0/amss.bin", "ath12k/WCN7850/hw2.0/amss.bin", "ath10k/QCA6174/hw3.0/firmware-6.bin",
+                 "mediatek/WIFI_RAM_CODE_MT7922_1.bin", "mediatek/BT_RAM_CODE_MT7961_1_2_hdr.bin", "mediatek/mt7925/x.bin",
+                 "nvidia/ga102/gsp/gsp-570.144.bin", "brcm/brcmfmac4350-pcie.bin", "mrvl/pcie8897_uapsta.bin", "intel/sof/x.ri"]
+        for pattern in " ".join(trim.DROP_FIRMWARE.values()).split():
+            for name in names:
+                self.assertFalse(fnmatch.fnmatchcase(name, pattern) or fnmatch.fnmatchcase(name, pattern + "/*"), (name, pattern))
 
 
 class Shipped(unittest.TestCase):

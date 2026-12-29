@@ -11,12 +11,12 @@ It is meant for supervised halls: students bring laptops, you write and hand out
 You need an x86-64 Ubuntu 24.04 or newer machine, about 10 GB free, and 5 to 10 minutes.
 
 ```
-sudo apt install mmdebstrap squashfs-tools xorriso mtools sbsigntool debian-archive-keyring cpio zstd xz-utils
+sudo apt install mmdebstrap squashfs-tools xorriso mtools sbsigntool debian-archive-keyring cpio zstd xz-utils kmod
 cp exam.example.conf exam.conf    # then edit exam.conf
 sudo ./build.sh
 ```
 
-The result is `out/exam-os.iso` (about 0.9 GB). After changing only `exam.conf`, run `sudo ./build.sh iso`, which takes seconds.
+The result is `out/exam-os.iso` (about 570 MB). After changing only `exam.conf`, run `sudo ./build.sh iso`, which takes seconds.
 
 Every package comes from a dated copy of the Debian archive (`snapshot` in `build.sh`), so the same scripts give the same image. Move that date forward before each exam season to pick up security fixes, then test again.
 
@@ -102,8 +102,9 @@ Every pull request runs all of these on GitHub:
 | Lockdown, `test/lockdown_test.py`, with Secure Boot and with old-style BIOS | Any escape works: 20 shortcuts, leaving the exam site, internal disk, unlisted hosts, admin rights, login prompts, first-start questions |
 | No exam without a student | The exam opens from a stick without the details its address names |
 | Hardware check, `test/hardware_test.py`, with the kernel's pretend devices | A working, missing or broken device is reported wrongly, the check starts before the exam page, the message disturbs typing, or an app has no sound |
+| Small image | The image is over 600 MB |
 | Virtual machine refusal | The image opens the exam in a virtual machine |
-| Unit tests, `test/unit_test.py` | Settings, page rules, proctor restart or shipped defaults change behaviour |
+| Unit tests, `test/unit_test.py` | Settings, page rules, proctor restart, shipped defaults or the choice of drivers change behaviour |
 
 To run them on a Linux PC with `/dev/kvm`:
 
@@ -135,6 +136,16 @@ About 205 MB is read from the stick before the exam page shows. By arithmetic al
 
 `delay_use=100ms` in `early/init` shortens a 1 second wait that Linux normally adds for USB sticks. Some slow sticks may need the full second. If a stick fails to start, raise that number and rebuild.
 
+## What is left out to keep it small
+
+`trim.py` removes what no student laptop should need. That takes the image from about 817 MB to about 568 MB:
+
+- **Drivers:** server network cards, RAID and data centre storage, InfiniBand, industrial cards, TV tuners, and disk file systems that the exam never opens.
+- **Firmware:** Wi-Fi chips of routers and phones, ARM tablets and TV boxes, AMD data centre cards, and older copies of Intel, Realtek and NVIDIA files that the drivers no longer pick.
+- **The rest:** translations, the package tools, and fonts of rare scripts. Latin, Greek, Cyrillic, Arabic and the main Indian scripts stay. Chinese, Japanese and Korean fonts were never included.
+
+Everything known to be in laptops stays. The choice comes from the drivers' own lists and from knowing which chips laptops use, not from trying real laptops. If a device works with plain Debian but not here, look in `trim.py` first. The build stops if a rule no longer matches anything, if a file that is still pointed to would go, or if nothing is left for a kind of screen, Wi-Fi, Bluetooth or sound chip.
+
 ## Known limits
 
 **Cheating protection**
@@ -144,7 +155,7 @@ About 205 MB is read from the stick before the exam page shows. By arithmetic al
 
 **Hardware**
 - 64-bit Intel and AMD PCs only. No Windows-on-ARM laptops and no Apple Silicon Macs.
-- Drivers are what Debian's kernel and the firmware in `packages.txt` include. Both come from Debian's backports, which are newer but get security fixes on a best-effort basis (`newer-drivers.pref`). NVIDIA cards use the open driver. A few Wi-Fi chips that need separately built drivers will not work. This is broad, but not the same as Windows.
+- Drivers are what Debian's kernel and the firmware in `packages.txt` include, less what `trim.py` removes. Both come from Debian's backports, which are newer but get security fixes on a best-effort basis (`newer-drivers.pref`). NVIDIA cards use the open driver. A few Wi-Fi chips that need separately built drivers will not work. This is broad, but not the same as Windows.
 - The boot loader is signed with Microsoft's 2011 and 2023 certificates, so PCs that trust either can start it with Secure Boot on. Some PCs need "allow Microsoft third-party CA" switched on.
 - Changing Secure Boot or boot settings can make Windows ask for a BitLocker recovery key. Students should have theirs before exam day.
 
