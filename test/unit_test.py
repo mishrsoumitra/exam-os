@@ -560,6 +560,12 @@ class Shipped(unittest.TestCase):
                      "ALLOWED_HOSTS=", "PROCTOR_APP="):
             self.assertIn(line, text.splitlines())
 
+    def test_trial_settings_hold_no_secrets(self):
+        lines = (ROOT / "test/trial.conf").read_text(encoding="utf-8").splitlines()
+        for line in ("WIFI_SSID=", "WIFI_PASSWORD=", "EXAM_URL=https://example.com/", "ALLOWED_HOSTS=", "PROCTOR_APP=",
+                     "SHOW_BOOT_TIME=yes"):
+            self.assertIn(line, lines)
+
     def test_real_settings_and_apps_are_not_in_git(self):
         done = subprocess.run(["git", "-C", ROOT, "ls-files", "exam.conf", "apps"], check=True,
                               stdout=subprocess.PIPE, text=True)

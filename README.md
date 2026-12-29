@@ -124,7 +124,7 @@ The clock starts when the PC's firmware hands over to our boot loader, and stops
 
 A pass in a virtual machine does not prove a real laptop with a real stick. Time those too:
 
-1. Set `SHOW_BOOT_TIME=yes` in `exam.conf`, run `sudo ./build.sh iso`, and start a laptop from the stick with a network cable or the preset Wi-Fi.
+1. Get an image that shows its times. Either open the Test workflow on the Actions page, choose "Run workflow", and download `exam-os-trial.iso` from the finished run (it opens example.com and needs a network cable). Or set `SHOW_BOOT_TIME=yes` in `exam.conf` and run `sudo ./build.sh iso`, which can also use the preset Wi-Fi. Start a laptop from the stick.
 2. The times appear at the bottom of the exam page.
 3. Add a line with them to `test/real-laptops.csv`. The unit tests fail if any recorded laptop is over 5 seconds, and warn while the file is empty.
 
