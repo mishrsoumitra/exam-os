@@ -48,12 +48,12 @@ jobs:
           $in make mesa3d-dirclean dnsmasq-dirclean > ../log 2>&1
           $in make mesa3d dnsmasq DNSMASQ_COPTS="-DHAVE_DBUS -DHAVE_NFTSET" >> ../log 2>&1 || { grep -anE ' error:|ERROR|undefined' ../log | head -20; tail -60 ../log; exit 1; }
           grep -a '>>>' ../log
-          cd target && find . -newer ../../before \( -type f -o -type l \) \( -path './usr/lib/*' -o -path ./usr/sbin/dnsmasq \) > ../../list
+          cd target && find . -newer ../../before \( -type f -o -type l \) \( -path './usr/lib/*' -o -path "./usr/*bin/dnsmasq" \) > ../../list
           while read -r file; do
             [[ -L $file ]] || ! file "$file" | grep -q ELF || $in host/bin/x86_64-linux-strip --strip-unneeded "target/$file"
           done < ../../list
           xargs -d '\n' ls -l < ../../list
-          strings usr/sbin/dnsmasq | grep -m1 nftset; strings usr/lib/libgallium* | grep -m1 -x softpipe
+          grep dnsmasq ../../list; strings usr/sbin/dnsmasq | grep -m1 nftset; strings usr/lib/libgallium* | grep -m1 -x softpipe
           tar -cf "$GITHUB_WORKSPACE/repairs.tar" -T ../../list
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with: {name: repairs, path: repairs.tar, compression-level: 6, retention-days: 14}
