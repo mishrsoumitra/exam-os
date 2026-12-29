@@ -6,21 +6,22 @@ set -euo pipefail
 run=${EXAM_ROOT:-}/run
 src=${1:-/run/initramfs/live/exam.conf}
 declare -A cfg=([EXAM_APP]=browser [PROCTOR_APP]="" [EXAM_URL]="" [ALLOWED_HOSTS]="" [WIFI_SSID]="" [WIFI_PASSWORD]=""
-                [KEYBOARD_LAYOUT]=us [ZOOM]=auto [BLOCK_VM]=yes [SHOW_BOOT_TIME]=no)
+                [KEYBOARD_LAYOUT]=us [ZOOM]=auto [BLOCK_VM]=yes [SHOW_BOOT_TIME]=no
+                [CHECK_HARDWARE]="display,wifi,bluetooth,camera,microphone,speakers")
 if [[ -r $src ]]; then
   while IFS= read -r line || [[ -n $line ]]; do
     line=${line%$'\r'}
     [[ $line == \#* || $line != *=* ]] && continue
     key=${line%%=*}
     case $key in
-      EXAM_APP|PROCTOR_APP|EXAM_URL|ALLOWED_HOSTS|WIFI_SSID|WIFI_PASSWORD|KEYBOARD_LAYOUT|ZOOM|BLOCK_VM|SHOW_BOOT_TIME)
+      EXAM_APP|PROCTOR_APP|EXAM_URL|ALLOWED_HOSTS|WIFI_SSID|WIFI_PASSWORD|KEYBOARD_LAYOUT|ZOOM|BLOCK_VM|SHOW_BOOT_TIME|CHECK_HARDWARE)
         cfg[$key]=${line#*=} ;;
     esac
   done < "$src"
 fi
 
 install -d -m 0755 "$run/exam"
-for key in EXAM_URL ALLOWED_HOSTS ZOOM SHOW_BOOT_TIME; do
+for key in EXAM_URL ALLOWED_HOSTS ZOOM SHOW_BOOT_TIME CHECK_HARDWARE; do
   printf '%s=%s\n' "$key" "${cfg[$key]}"
 done > "$run/exam/exam.conf"
 
@@ -48,7 +49,7 @@ url_host=${url_host%:*}
 {
   printf '%s\n' port=53 listen-address=127.0.0.1 bind-interfaces no-resolv no-hosts no-negcache
   # For the system clock, which the exam account cannot use.
-  printf '%s\n' server=/ntp.ubuntu.com/127.0.0.53
+  printf '%s\n' server=/debian.pool.ntp.org/127.0.0.53
   IFS=, read -ra hosts <<< "$url_host,${cfg[ALLOWED_HOSTS]}"
   for host in "${hosts[@]}"; do
     read -r host <<< "$host"

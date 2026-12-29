@@ -23,7 +23,7 @@ jobs:
         with:
           persist-credentials: false
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck
-      - run: shellcheck build.sh customize.sh early/init early/build.sh test/guest-checks.sh overlay/usr/lib/exam-kiosk/{apply-config,first,run-apps,start-session}
+      - run: shellcheck build.sh customize.sh early/init early/build.sh test/guest-checks.sh test/hardware-checks.sh overlay/usr/lib/exam-kiosk/{apply-config,first,run-apps,start-session}
       - run: python3 -m unittest discover -v -s test -p unit_test.py
 
   image:
@@ -41,7 +41,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            mmdebstrap squashfs-tools xorriso mtools sbsigntool ubuntu-keyring cpio zstd \
+            mmdebstrap squashfs-tools xorriso mtools sbsigntool debian-archive-keyring cpio zstd xz-utils \
             qemu-system-x86 ovmf dosfstools
       - name: Allow hardware virtualization
         run: |
@@ -57,7 +57,7 @@ jobs:
           path: |
             build/squashfs.img
             build/bootfiles
-          key: system-${{ hashFiles('build.sh', 'customize.sh', 'packages.txt', 'early/**', 'overlay/**', 'apps/**') }}
+          key: system-${{ hashFiles('build.sh', 'customize.sh', 'packages.txt', 'newer-drivers.pref', 'early/**', 'overlay/**', 'apps/**') }}
       - name: Build the system image
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
@@ -76,6 +76,7 @@ jobs:
         run: |
           sudo --preserve-env=BUILD_DIR OUT_DIR="$RUNNER_TEMP/shipped" EXAM_CONF="$PWD/exam.example.conf" ./build.sh iso
           sudo --preserve-env=BUILD_DIR OUT_DIR="$RUNNER_TEMP/test" EXAM_CONF="$PWD/test/exam.conf" ./build.sh iso
+          sudo --preserve-env=BUILD_DIR OUT_DIR="$RUNNER_TEMP/hardware" EXAM_CONF="$PWD/test/hardware.conf" ./build.sh iso
           sudo chown -R "$USER" build
           df -h .
       - name: "Critical: boots fast (5 second limit)"
@@ -89,6 +90,18 @@ jobs:
       - name: Shipped image refuses virtual machines
         if: success() || failure()
         run: python3 test/lockdown_test.py "$RUNNER_TEMP/shipped/exam-os.iso" results/refused --refused
+      - name: No exam without a student's details
+        if: success() || failure()
+        run: python3 test/lockdown_test.py "$RUNNER_TEMP/test/exam-os.iso" results/no-student --no-student
+      - name: Hardware check, everything works
+        if: success() || failure()
+        run: python3 test/hardware_test.py "$RUNNER_TEMP/hardware/exam-os.iso" results/hardware-healthy healthy
+      - name: Hardware check, missing and broken devices
+        if: success() || failure()
+        run: python3 test/hardware_test.py "$RUNNER_TEMP/hardware/exam-os.iso" results/hardware-problems problems
+      - name: Hardware check and sound with an app
+        if: success() || failure()
+        run: python3 test/hardware_test.py "$RUNNER_TEMP/hardware/exam-os.iso" results/hardware-app app
       - name: Keep logs and screenshots
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

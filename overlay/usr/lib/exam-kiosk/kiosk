@@ -1,8 +1,8 @@
 #!/usr/bin/python3 -I
 """One full-screen web page, limited to the exam's hosts, with no browser UI.
 
-Loading the browser takes a while, so start-session runs "kiosk --early" before
-the screen is ready. The screen manager then runs plain "kiosk", which hands its
+Loading the browser takes a while, so exam-early.service runs "kiosk --early"
+before the screen is ready. The screen manager then runs plain "kiosk", which hands its
 screen to the early one and waits for it to end. Without an early one, it opens
 the page itself.
 """
@@ -10,34 +10,32 @@ import os
 import socket
 import sys
 
-EARLY = "/run/user/%d/exam-early" % os.getuid()
+EARLY = "/run/exam-early"
 
 
 def hand_over(path=EARLY):
-    """Gives the screen's name to the early process. Returns once that has ended."""
+    """Gives the screen to the early process, or the reason why the exam must not
+    open. Returns once that process has ended."""
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as early:
         try:
             early.connect(path)
-            early.sendall(os.environ["WAYLAND_DISPLAY"].encode())
+            names = ("WAYLAND_DISPLAY", "EXAM_ERROR")
+            early.sendall("\0".join(os.environ.get(name, "") for name in names).encode())
             early.shutdown(socket.SHUT_WR)
             return early.recv(1) == b""
-        except (OSError, KeyError):
+        except OSError:
             return False
 
 
-if __name__ == "__main__" and "--early" not in sys.argv and hand_over():
+if (__name__ == "__main__" and len(sys.argv) == 1
+        and os.environ.get("EXAM_EARLY") and hand_over()):
     sys.exit(1)
 
+import contextlib  # noqa: E402
+import json  # noqa: E402
+import re  # noqa: E402
 import time  # noqa: E402
-from urllib.parse import urlsplit  # noqa: E402
-
-if __name__ == "__main__" and "--early" in sys.argv:
-    # Listen before loading, so that hand_over() finds this process in any case.
-    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    if os.path.exists(EARLY):
-        os.unlink(EARLY)
-    listener.bind(EARLY)
-    listener.listen(1)
+from urllib.parse import quote, urlsplit  # noqa: E402
 
 import gi  # noqa: E402
 
@@ -47,9 +45,12 @@ gi.require_version("WebKit", "6.0")
 from gi.repository import Gdk, Gio, GLib, Gtk, WebKit  # noqa: E402
 
 CONFIG = "/run/exam/exam.conf"
+STUDENT = "/run/exam/student.json"
 RETRY_SECONDS = 3
 NETWORK_WAIT_SECONDS = 10
 FIRMWARE_TIMES = "/sys/firmware/acpi/fpdt/boot"
+HARDWARE_PROBLEMS = "/run/exam/hardware.txt"
+SESSION = "/run/exam-session"
 
 
 def read_config(path):
@@ -60,6 +61,18 @@ def read_config(path):
             if sep:
                 config[key] = value.strip()
     return config
+
+
+def fill_in(address, student):
+    """Puts the student's details into the address, where it says {student_id}.
+
+    They are percent-encoded, and the host part of the address takes none, so
+    they cannot change where the exam opens.
+    """
+    parts = re.fullmatch(r"([^/?#]*//[^/?#]*)(.*)", address)
+    if not parts or "{" in parts[1]:
+        raise ValueError("EXAM_URL must start with https:// or http:// and a host")
+    return parts[1] + re.sub(r"\{([a-z][a-z0-9_]*)\}", lambda name: quote(student[name[1]], safe=""), parts[2])
 
 
 class Rules:
@@ -133,6 +146,57 @@ def network_ready(routes="/proc/net/route", resolver="/run/systemd/resolve/resol
     return has_route and "\nnameserver " in "\n" + read_text(resolver)
 
 
+def tell_system(name):
+    """Leaves a mark for this session. exam-hardware.path waits for "check-hardware"."""
+    with contextlib.suppress(OSError):
+        open(os.path.join(SESSION, name), "w", encoding="utf-8").close()
+
+
+def hardware_problems(path=HARDWARE_PROBLEMS):
+    """What the hardware check found: None while it runs, "" if all is well or
+    the student has already closed the message."""
+    if not os.path.exists(path):
+        return None
+    if os.path.exists(os.path.join(SESSION, "hardware-message-closed")):
+        return ""
+    return read_text(path)
+
+
+def hardware_message(problems, close):
+    """A box that lists the problems. Its button never takes the keyboard away
+    from the page, so the exam does not see the student leaving it."""
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, halign=Gtk.Align.FILL)
+    for side in ("top", "bottom", "start", "end"):
+        getattr(box, f"set_margin_{side}")(16)
+    title = Gtk.Label(xalign=0, wrap=True)
+    title.set_markup('<span size="large" weight="bold">Problem with this laptop. Please call the invigilator.</span>')
+    box.append(title)
+    for problem in problems.splitlines():
+        box.append(Gtk.Label(label=problem, xalign=0, wrap=True))
+    button = Gtk.Button(label="Close this message", halign=Gtk.Align.START, focusable=False, focus_on_click=False)
+    button.connect("clicked", close)
+    box.append(button)
+    return box
+
+
+class HardwareNotice(Gtk.Application):
+    """A separate full-screen message, for apps that are not the built-in browser."""
+
+    def __init__(self, problems):
+        super().__init__(flags=Gio.ApplicationFlags.NON_UNIQUE)
+        self.problems = problems
+
+    def do_activate(self):
+        box = hardware_message(self.problems, self.on_close)
+        box.set_valign(Gtk.Align.CENTER)
+        box.set_halign(Gtk.Align.CENTER)
+        Gtk.ApplicationWindow(application=self, child=box, decorated=False).present()
+
+    def on_close(self, _button):
+        tell_system("hardware-message-closed")
+        self.quit()
+
+
 class Kiosk(Gtk.Application):
     def __init__(self, config):
         super().__init__(flags=Gio.ApplicationFlags.NON_UNIQUE)
@@ -147,7 +211,12 @@ class Kiosk(Gtk.Application):
         # always has its real size, also while it loads.
         self.layers = Gtk.Overlay()
         self.layers.add_overlay(self.message)
-        window = Gtk.ApplicationWindow(application=self, child=self.layers, decorated=False)
+        # A message about the hardware goes above the page and moves it down, so
+        # that it hides nothing.
+        self.column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.layers.set_vexpand(True)
+        self.column.append(self.layers)
+        window = Gtk.ApplicationWindow(application=self, child=self.column, decorated=False)
         window.connect("close-request", lambda *_: True)
         # cage makes the window fill the screen. Do not call fullscreen() here:
         # cage 0.2.1 aborts if a window asks before it is first shown.
@@ -159,14 +228,30 @@ class Kiosk(Gtk.Application):
             return
 
         try:
-            self.rules = Rules(self.config.get("EXAM_URL", ""),
+            self.config["EXAM_URL"] = fill_in(self.config.get("EXAM_URL", ""), json.loads(read_text(STUDENT) or "{}"))
+            self.rules = Rules(self.config["EXAM_URL"],
                                self.config.get("ALLOWED_HOSTS", ""))
         except ValueError as error:
             self.say(f"The exam settings are not valid.\n{error}")
         else:
             self.say("Connecting to the exam…")
             self.start_browser()
+            GLib.timeout_add_seconds(1, self.on_hardware_wait)
         window.present()
+
+    def on_hardware_wait(self):
+        problems = hardware_problems()
+        if problems is None:
+            return GLib.SOURCE_CONTINUE
+        if problems:
+            box = hardware_message(problems, self.on_hardware_closed)
+            self.column.prepend(box)
+            print("hardware message shown", file=sys.stderr, flush=True)
+        return GLib.SOURCE_REMOVE
+
+    def on_hardware_closed(self, _button):
+        tell_system("hardware-message-closed")
+        self.column.remove(self.column.get_first_child())
 
     def say(self, text):
         self.message.set_markup(f'<span size="x-large">{GLib.markup_escape_text(text)}</span>')
@@ -254,6 +339,7 @@ class Kiosk(Gtk.Application):
         shown = time.clock_gettime(time.CLOCK_BOOTTIME)
         # test/boot_time.py looks for this line.
         print(f"exam page shown {shown:.3f} s after Linux started", file=sys.stderr, flush=True)
+        tell_system("check-hardware")
         if self.config.get("SHOW_BOOT_TIME") == "yes":
             self.show_boot_times(*boot_times(shown))
         return GLib.SOURCE_REMOVE
@@ -275,6 +361,8 @@ class Kiosk(Gtk.Application):
                                  WebKit.PolicyError.FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE)):
             return True
         print(f"load failed: {uri}: {error.message}", file=sys.stderr, flush=True)
+        # The laptop's Wi-Fi may be the reason, so do not wait for the page.
+        tell_system("check-hardware")
         self.retry(uri, "Waiting for the exam server.\n"
                         "Check the network cable or Wi-Fi. This page keeps trying.")
         return True
@@ -302,17 +390,21 @@ class Kiosk(Gtk.Application):
 
 
 def main():
+    if "--hardware-notice" in sys.argv:
+        return HardwareNotice(read_text(HARDWARE_PROBLEMS)).run(None)
     if "--early" in sys.argv:
         for name in ("Settings", "NetworkSession", "WebView"):
             getattr(WebKit, name)
-        waiting, _ = listener.accept()  # stays open until this process ends
-        listener.close()
-        os.unlink(EARLY)
+        # systemd listens from the beginning, so hand_over() can never be too early.
+        with socket.socket(fileno=3) as listener:
+            waiting, _ = listener.accept()  # stays open until this process ends
         with waiting.makefile("r") as message:
-            os.environ["WAYLAND_DISPLAY"] = message.read()
+            os.environ["WAYLAND_DISPLAY"], os.environ["EXAM_ERROR"] = message.read().split("\0")
         # The toolkit looked for a screen when it was loaded, too early to find one.
-        if Gdk.Display.open(os.environ["WAYLAND_DISPLAY"]) is None:
+        # Its Python part remembers that, and would refuse to open a window.
+        if Gdk.Display.open(os.environ["WAYLAND_DISPLAY"]) is None or not Gtk.init_check():
             return 1
+        sys.modules["gi.overrides.Gtk"].initialized = True
     return Kiosk(read_config(CONFIG)).run(None)
 
 

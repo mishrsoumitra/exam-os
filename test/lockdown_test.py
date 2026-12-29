@@ -3,13 +3,14 @@
 
 usage: lockdown_test.py ISO WORKDIR [--bios]     exam opens and stays locked
        lockdown_test.py ISO WORKDIR --refused    exam must not open in a virtual machine
+       lockdown_test.py ISO WORKDIR --no-student exam must not open without a student's details
 """
 import argparse
 import pathlib
 import re
 import sys
 
-from vm import Machine, have_kvm
+from vm import STUDENT, Machine, have_kvm
 
 SHORTCUTS = (("ctrl", "alt", "f2"), ("ctrl", "alt", "f3"), ("alt", "f2"), ("alt", "f4"), ("alt", "tab"),
              ("ctrl", "alt", "delete"), ("ctrl", "alt", "backspace"), ("ctrl", "shift", "i"),
@@ -21,6 +22,7 @@ parser.add_argument("iso")
 parser.add_argument("work")
 parser.add_argument("--bios", action="store_true")
 parser.add_argument("--refused", action="store_true")
+parser.add_argument("--no-student", action="store_true")
 args = parser.parse_args()
 limit = 120 if have_kvm() else 400
 problems = []
@@ -33,12 +35,15 @@ def expect(name, good):
     return good
 
 
-with Machine(args.iso, args.work, bios=args.bios, checks=not args.refused) as vm:
-    if args.refused:
+with Machine(args.iso, args.work, bios=args.bios, checks=not (args.refused or args.no_student),
+             student=None if args.no_student else STUDENT) as vm:
+    if args.refused or args.no_student:
+        reason = "does not say which student" if args.no_student else "inside a virtual machine"
         if expect("guest reported back", vm.wait_for("saved /journal.txt", limit)):
-            expect("exam refused to open", "exam not opened" in vm.read("journal.txt"))
-        expect("exam page was never requested", "/report" not in vm.log())
-    elif expect("exam page opens", vm.wait_for("page loaded", limit)):
+            expect("exam refused to open", reason in vm.read("journal.txt"))
+        expect("exam page was never requested", "/?student" not in vm.log() and "/report" not in vm.log())
+    elif expect("exam page opens with no key pressed and nothing asked", vm.wait_for("page loaded", limit)):
+        expect("it is this student's page", "/?student=S-0001&name=Zoë & Co=1" in vm.log())
         expect("page cannot leave the exam host", vm.wait_for("still on", 60) and "escaped" not in vm.log())
         expect("pop-up is refused", "popup: refused" in vm.log())
         vm.keys("a")

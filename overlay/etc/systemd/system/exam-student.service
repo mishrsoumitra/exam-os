@@ -1,0 +1,16 @@
+[Unit]
+Description=Check the student's details from the stick
+DefaultDependencies=no
+Requires=exam-config.service
+After=exam-config.service
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+StandardInput=file:/run/initramfs/student
+StandardOutput=journal
+ExecStart=/usr/lib/exam-kiosk/student-details /run/exam/exam.conf /run/exam
+CapabilityBoundingSet=
+NoNewPrivileges=yes

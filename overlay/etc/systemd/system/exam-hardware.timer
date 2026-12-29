@@ -1,0 +1,9 @@
+[Unit]
+Description=Check the hardware even if the exam screen never starts
+
+[Timer]
+OnActiveSec=90
+AccuracySec=1
+
+[Install]
+WantedBy=graphical.target

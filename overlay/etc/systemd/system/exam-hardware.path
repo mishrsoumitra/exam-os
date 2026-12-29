@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the hardware once the exam page is up, or cannot be reached
+
+[Path]
+# Not in /run/user/1000: that is mounted after this unit starts watching, which
+# would then never see the file.
+PathExists=/run/exam-session/check-hardware
+
+[Install]
+WantedBy=graphical.target

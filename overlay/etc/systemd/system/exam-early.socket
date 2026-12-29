@@ -1,0 +1,10 @@
+[Unit]
+Description=Hands the screen to the exam browser that is already loaded
+DefaultDependencies=no
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Socket]
+ListenStream=/run/exam-early
+SocketUser=exam
+SocketMode=0600

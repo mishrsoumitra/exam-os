@@ -31,6 +31,7 @@ fails "exam user mounts the internal disk" "${as_exam[@]}" mount /dev/vda /mnt
 fails "exam user reads the internal disk" "${as_exam[@]}" head -c 16 /dev/vda
 fails "exam user becomes root" "${as_exam[@]}" su -c id root
 fails "sudo" bash -c "command -v sudo"
+fails "first-start questions" systemctl is-active systemd-firstboot systemd-homed-firstboot
 works "browser sandbox is running" pgrep -u exam bwrap
 fails "services listening on the network" bash -c "ss -Htln | grep -vE '127\.0\.0\.|\[::1\]'"
 
