@@ -1,0 +1,17 @@
+[Unit]
+Description=Load the exam browser before the screen is ready
+# The login session takes a moment to set up, and the browser does not need it to
+# load. After each session, the next one starts this again through the socket.
+DefaultDependencies=no
+Conflicts=shutdown.target
+Before=shutdown.target
+Requires=exam-config.service exam-early.socket
+After=exam-config.service exam-early.socket systemd-tmpfiles-setup-dev.service
+
+[Service]
+User=exam
+Slice=user.slice
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+EnvironmentFile=/run/exam/env
+ExecStart=/usr/lib/exam-kiosk/start-session --early
+NoNewPrivileges=yes

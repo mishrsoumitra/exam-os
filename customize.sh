@@ -11,6 +11,7 @@ for launcher in "$overlay"/../apps/*.launch; do
   name=$(basename "$launcher" .launch)
   install -m 0755 "$launcher" "$root/usr/lib/exam-kiosk/apps/$name"
 done
+ls "$root/usr/lib/exam-kiosk/apps" > "$bootdir/apps"
 echo exam > "$root/etc/hostname"
 printf '127.0.0.1 localhost exam\n::1 localhost\n' > "$root/etc/hosts"
 

@@ -65,6 +65,11 @@ until find_stick '/sys/block/sd* /sys/block/mmcblk*'; do
 done
 echo "exam-init: found $disk"
 
+# The burning app writes the student's details to the last megabyte of the bare
+# stick, after the image. Only copy them here: student-details checks them.
+end=$(($(cat "/sys/block/${disk##*/}/size") / 8))
+dd if="$disk" of="$live/student" bs=4096 count=16 skip=$((end - 256)) 2> /dev/null
+
 # Read in small pieces, see 61-exam-readahead.rules.
 echo 128 > "/sys/block/${disk##*/}/queue/read_ahead_kb"
 echo 128 > /sys/block/loop0/queue/read_ahead_kb

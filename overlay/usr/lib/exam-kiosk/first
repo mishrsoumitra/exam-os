@@ -1,6 +1,6 @@
 #!/bin/bash
-# Process 1 of the main system, for a moment: starts two background jobs that
-# save time, then becomes systemd.
+# Process 1 of the main system, for a moment: starts background jobs that save
+# time, then becomes systemd.
 export PATH=/usr/sbin:/usr/bin
 log() { echo "exam-first: $1" > /dev/kmsg; }
 
@@ -24,5 +24,8 @@ log() { echo "exam-first: $1" > /dev/kmsg; }
   ((${#drivers[@]})) && modprobe -qab "${drivers[@]}"
   log 'screen and network drivers loaded'
 } < /dev/null > /dev/null 2>&1 &
+
+# The firewall needs these. The exam waits for it.
+modprobe -qa nf_tables nft_ct nft_reject_inet < /dev/null > /dev/null 2>&1 &
 
 exec /sbin/init

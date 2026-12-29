@@ -78,6 +78,12 @@ build_iso() {
   [[ -s $build/squashfs.img && -s $bootfiles/vmlinuz ]] || die "run a full build first"
   grep -q '^EXAM_URL=https\?://.' "$conf" || die "EXAM_URL in $conf must start with https:// or http://"
 
+  # Find a missing app now, not in the exam hall.
+  local app
+  sed -nE 's/^(EXAM|PROCTOR)_APP=//p' "$conf" | while read -r app; do
+    [[ -z $app || $app == browser ]] || grep -qxF -e "$app" "$bootfiles/apps" || die "$conf wants \"$app\", but the build had no apps/$app.launch"
+  done
+
   # Refuse to pack boot files that would fail with Secure Boot on.
   local signed
   for signed in shimx64.efi grubx64.efi vmlinuz; do

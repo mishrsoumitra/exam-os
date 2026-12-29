@@ -26,6 +26,27 @@ Every package comes from a dated copy of the Ubuntu archive (`snapshot` in `buil
 
 Everything is preset in `exam.conf`: the exam address, allowed hosts, exam and proctor app, Wi-Fi, keyboard layout, zoom, and whether virtual machines are refused. **`EXAM_URL` is a placeholder (`https://example.com/`). Set it before use.**
 
+## The student's details
+
+The image is the same on every stick. The burning app writes each student's details to the stick itself, outside the image, so the image's signature still holds. Nothing is asked at start: no user, password, language or network.
+
+Name the details that the test address needs in `exam.conf`:
+
+```
+EXAM_URL=https://exam.example.org/start?student={student_id}
+```
+
+- Any detail on the stick can be named. It is percent-encoded and can only be used after the host part.
+- If a named detail is missing or the block is damaged, the student sees a message to call the invigilator, and no exam opens.
+- If the address names none, it opens as it is, also from a stick without a student.
+- Apps from the `apps` folder can read the checked details in `/run/exam/student.json`.
+
+**These details are not proof of identity.** Anyone holding the stick can read and change them. They cannot change the exam address, the allowed hosts, the apps or the lockdown, but they can name another student. The student proves who they are by signing in on the exam page or app.
+
+To save typing, the address can carry the student's email if the sign-in page accepts one, for example `?email={email}`. Never put a password or sign-in token on a stick. The sign-in server must be the host in `EXAM_URL` or be listed in `ALLOWED_HOSTS`. The browser forgets everything when the PC is switched off.
+
+Format, for the burning app: the last 1,048,576 bytes of the disk, counted from its size rounded down to a multiple of 4096. The first line is `EXAM-STUDENT 1`, the second the length of the JSON in bytes, the third the SHA-256 of the JSON in lower-case hex. Then comes the JSON, one flat object of strings with at least `student_id`, then zero bytes. All zeros means no student. `student-details` lists the exact limits.
+
 ## Allowed hosts
 
 Only the host in `EXAM_URL` and the names in `ALLOWED_HOSTS` can be reached, by every program the student's session runs. Every other name fails to look up, and every other address is refused by the firewall. List every host the apps need, including sign-in, storage, fonts and video, or those parts will fail.
@@ -42,7 +63,9 @@ This erases the stick. In Rufus on Windows, pick the ISO and choose "DD image" m
 
 1. Put the app's `.deb` file in `apps/`.
 2. Add `apps/NAME.launch`, a small script that starts it, for example `exec /opt/myapp/myapp`.
-3. In `exam.conf`, set `EXAM_APP` to the app shown on screen and `PROCTOR_APP` to the one that runs beside it. Then run a full build.
+3. In `exam.conf`, set `EXAM_APP` to the app shown on screen and `PROCTOR_APP` to the one that runs beside it. Then run a full build. The build stops if either app is not in `apps/`.
+
+With both set, they open by themselves at every start.
 
 The proctor app is started again within a few seconds if it stops. The exam does not open if the proctor app is missing from the stick, but it does stay open while a stopped proctor app restarts. Only one window shows at a time, so a proctor app with its own window would cover the exam or be covered by it.
 
@@ -55,7 +78,8 @@ Every pull request runs all of these on GitHub:
 | Test | What makes it fail |
 |---|---|
 | **Boots fast** (critical), `test/boot_time.py` | Any of 3 starts takes more than 5 seconds |
-| Lockdown, `test/lockdown_test.py`, with Secure Boot and with old-style BIOS | Any escape works: 20 shortcuts, leaving the exam site, internal disk, unlisted hosts, admin rights, login prompts |
+| Lockdown, `test/lockdown_test.py`, with Secure Boot and with old-style BIOS | Any escape works: 20 shortcuts, leaving the exam site, internal disk, unlisted hosts, admin rights, login prompts, first-start questions |
+| No exam without a student | The exam opens from a stick without the details its address names |
 | Virtual machine refusal | The image opens the exam in a virtual machine |
 | Unit tests, `test/unit_test.py` | Settings, page rules, proctor restart or shipped defaults change behaviour |
 

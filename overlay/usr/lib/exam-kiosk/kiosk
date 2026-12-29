@@ -1,8 +1,8 @@
 #!/usr/bin/python3 -I
 """One full-screen web page, limited to the exam's hosts, with no browser UI.
 
-Loading the browser takes a while, so start-session runs "kiosk --early" before
-the screen is ready. The screen manager then runs plain "kiosk", which hands its
+Loading the browser takes a while, so exam-early.service runs "kiosk --early"
+before the screen is ready. The screen manager then runs plain "kiosk", which hands its
 screen to the early one and waits for it to end. Without an early one, it opens
 the page itself.
 """
@@ -10,34 +10,31 @@ import os
 import socket
 import sys
 
-EARLY = "/run/user/%d/exam-early" % os.getuid()
+EARLY = "/run/exam-early"
 
 
 def hand_over(path=EARLY):
-    """Gives the screen's name to the early process. Returns once that has ended."""
+    """Gives the screen to the early process, or the reason why the exam must not
+    open. Returns once that process has ended."""
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as early:
         try:
             early.connect(path)
-            early.sendall(os.environ["WAYLAND_DISPLAY"].encode())
+            names = ("WAYLAND_DISPLAY", "EXAM_ERROR")
+            early.sendall("\0".join(os.environ.get(name, "") for name in names).encode())
             early.shutdown(socket.SHUT_WR)
             return early.recv(1) == b""
-        except (OSError, KeyError):
+        except OSError:
             return False
 
 
-if __name__ == "__main__" and "--early" not in sys.argv and hand_over():
+if (__name__ == "__main__" and "--early" not in sys.argv
+        and os.environ.get("EXAM_EARLY") and hand_over()):
     sys.exit(1)
 
+import json  # noqa: E402
+import re  # noqa: E402
 import time  # noqa: E402
-from urllib.parse import urlsplit  # noqa: E402
-
-if __name__ == "__main__" and "--early" in sys.argv:
-    # Listen before loading, so that hand_over() finds this process in any case.
-    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    if os.path.exists(EARLY):
-        os.unlink(EARLY)
-    listener.bind(EARLY)
-    listener.listen(1)
+from urllib.parse import quote, urlsplit  # noqa: E402
 
 import gi  # noqa: E402
 
@@ -47,6 +44,7 @@ gi.require_version("WebKit", "6.0")
 from gi.repository import Gdk, Gio, GLib, Gtk, WebKit  # noqa: E402
 
 CONFIG = "/run/exam/exam.conf"
+STUDENT = "/run/exam/student.json"
 RETRY_SECONDS = 3
 NETWORK_WAIT_SECONDS = 10
 FIRMWARE_TIMES = "/sys/firmware/acpi/fpdt/boot"
@@ -60,6 +58,18 @@ def read_config(path):
             if sep:
                 config[key] = value.strip()
     return config
+
+
+def fill_in(address, student):
+    """Puts the student's details into the address, where it says {student_id}.
+
+    They are percent-encoded, and the host part of the address takes none, so
+    they cannot change where the exam opens.
+    """
+    parts = re.fullmatch(r"([^/?#]*//[^/?#]*)(.*)", address)
+    if not parts or "{" in parts[1]:
+        raise ValueError("EXAM_URL must start with https:// or http:// and a host")
+    return parts[1] + re.sub(r"\{([a-z][a-z0-9_]*)\}", lambda name: quote(student[name[1]], safe=""), parts[2])
 
 
 class Rules:
@@ -159,7 +169,8 @@ class Kiosk(Gtk.Application):
             return
 
         try:
-            self.rules = Rules(self.config.get("EXAM_URL", ""),
+            self.config["EXAM_URL"] = fill_in(self.config.get("EXAM_URL", ""), json.loads(read_text(STUDENT) or "{}"))
+            self.rules = Rules(self.config["EXAM_URL"],
                                self.config.get("ALLOWED_HOSTS", ""))
         except ValueError as error:
             self.say(f"The exam settings are not valid.\n{error}")
@@ -305,14 +316,16 @@ def main():
     if "--early" in sys.argv:
         for name in ("Settings", "NetworkSession", "WebView"):
             getattr(WebKit, name)
-        waiting, _ = listener.accept()  # stays open until this process ends
-        listener.close()
-        os.unlink(EARLY)
+        # systemd listens from the beginning, so hand_over() can never be too early.
+        with socket.socket(fileno=3) as listener:
+            waiting, _ = listener.accept()  # stays open until this process ends
         with waiting.makefile("r") as message:
-            os.environ["WAYLAND_DISPLAY"] = message.read()
+            os.environ["WAYLAND_DISPLAY"], os.environ["EXAM_ERROR"] = message.read().split("\0")
         # The toolkit looked for a screen when it was loaded, too early to find one.
-        if Gdk.Display.open(os.environ["WAYLAND_DISPLAY"]) is None:
+        # Its Python part remembers that, and would refuse to open a window.
+        if Gdk.Display.open(os.environ["WAYLAND_DISPLAY"]) is None or not Gtk.init_check():
             return 1
+        sys.modules["gi.overrides.Gtk"].initialized = True
     return Kiosk(read_config(CONFIG)).run(None)
 
 

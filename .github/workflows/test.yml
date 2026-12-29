@@ -89,6 +89,9 @@ jobs:
       - name: Shipped image refuses virtual machines
         if: success() || failure()
         run: python3 test/lockdown_test.py "$RUNNER_TEMP/shipped/exam-os.iso" results/refused --refused
+      - name: No exam without a student's details
+        if: success() || failure()
+        run: python3 test/lockdown_test.py "$RUNNER_TEMP/test/exam-os.iso" results/no-student --no-student
       - name: Keep logs and screenshots
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
