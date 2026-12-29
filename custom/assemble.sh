@@ -15,6 +15,12 @@ mkdir -p "$root" "$bootdir"
 tar -C "$root" -xf "$programs/rootfs.tar"
 install -m 0755 "$programs/getent" "$root/usr/bin/getent"
 
+# Tools for developers, and data that nothing here reads.
+(cd "$root/usr" && rm -rf bin/gtk4-* bin/sqlite3 bin/g-ir-* bin/vala* bin/*-config bin/openssl lib/libgfortran.* lib/gobject-introspection \
+  lib/python3*/{ensurepip,turtledemo,idlelib,unittest,_pyrepl,pydoc_data,config-*,tkinter,lib2to3} libexec/libinput libexec/installed-tests \
+  share/{vala,bash-completion,gtk-4.0/emoji,gobject-introspection-1.0,gettext,aclocal,gdb,locale} share/zoneinfo/{right,posix} \
+  share/hwdata/{pci,usb}.ids lib/spa-0.2/{videotestsrc,audiotestsrc,test} etc/pkcs11)
+
 # From Debian: signed drivers with their firmware, fonts and sound profiles.
 mkdir -p "$root"/usr/lib/{modules,firmware} "$root"/usr/share/{fonts/truetype,alsa}
 cp -a "$debian"/usr/lib/modules/. "$root/usr/lib/modules/"
@@ -53,6 +59,9 @@ glib-compile-schemas --targetdir="$root/usr/share/glib-2.0/schemas" "$programs/s
 
 ctl() { systemctl --root="$root" "$@"; }
 ctl set-default graphical.target
+# Buildroot enables whatever its programs bring. Keep only what the exam uses.
+find "$root/etc/systemd" -path '*.wants/*' ! -name systemd-resolved.service ! -name systemd-timesyncd.service \
+  ! -name NetworkManager.service ! -name wpa_supplicant.service ! -name 'systemd-resolved-*.socket' -delete
 ctl enable exam-config.service exam-dns.service exam-kiosk.service nftables.service \
   exam-hardware.path exam-hardware.timer NetworkManager.service systemd-resolved.service systemd-timesyncd.service
 # As in the Debian image: no text logins, no reboot by keys, no upkeep of an

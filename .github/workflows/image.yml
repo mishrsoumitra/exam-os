@@ -57,6 +57,12 @@ jobs:
           # shellcheck disable=SC2086
           sudo size/pack.sh "$NAME" zstd19 256K $OPTIONS
           sudo chown -R "$USER" ./*.iso out; mv out/exam-os.iso "$NAME-hardware.iso"
+          sudo ls -lS build/rootfs/usr/bin | head -70 || true
+          # One that tells the serial port what it does, to find out why a start fails
+          cp grub.cfg grub.cfg.keep
+          sed -i 's/quiet loglevel=3/console=ttyS0 loglevel=6 systemd.journald.forward_to_console=1 systemd.log_target=journal-or-kmsg/; s/systemd.show_status=false/systemd.show_status=true/' grub.cfg
+          mkdir -p debug && sudo BUILD_DIR="$PWD/build" OUT_DIR="$PWD/debug" EXAM_CONF="$PWD/test/exam.conf" ./build.sh iso > /dev/null
+          sudo chown -R "$USER" debug; mv debug/exam-os.iso "$NAME-debug.iso"; mv grub.cfg.keep grub.cfg
           mkdir -p shipped && sudo BUILD_DIR="$PWD/build" OUT_DIR="$PWD/shipped" EXAM_CONF="$PWD/exam.example.conf" ./build.sh iso > /dev/null
           sudo chown -R "$USER" shipped; mv shipped/exam-os.iso "$NAME-shipped.iso"; ls -l ./*.iso
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -82,6 +88,8 @@ jobs:
           sudo chmod 666 /dev/kvm
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with: {pattern: "{iso,more}-${{ matrix.name }}", merge-multiple: true}
+      - name: Start with messages
+        run: python3 custom/debug_start.py "${{ matrix.name }}-debug.iso" results/debug 70
       - name: Lockdown, refusals and hardware check
         env:
           NAME: ${{ matrix.name }}
