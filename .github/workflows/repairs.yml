@@ -1,0 +1,59 @@
+# Two of the programs were built without something that the exam system needs.
+# This builds only those again, in minutes, on top of the finished base:
+#   mesa3d   with drawing by the processor, for a screen without a 3D driver
+#   dnsmasq  with nftables sets, which open the firewall for the allowed hosts
+name: Custom repairs
+on:
+  push:
+    branches: [claude/project-thread-15jgc0]
+    paths: [.github/workflows/repairs.yml]
+permissions:
+  contents: read
+  actions: read
+env:
+  BUILDROOT: d315b345a1b68487e7ebac9fb7be0949d57ec327
+jobs:
+  repairs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - id: run
+        run: echo "base=$(cat custom/base-run)" >> "$GITHUB_OUTPUT"
+      - name: Fetch Buildroot
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/share/swift
+          sudo mkdir -p /opt/br && sudo chown "$USER" /opt/br && mkdir -p ~/ccache ~/dl
+          git init -q /opt/br/buildroot && cd /opt/br/buildroot
+          git fetch -q --depth 1 https://gitlab.com/buildroot.org/buildroot.git "$BUILDROOT" && git checkout -q FETCH_HEAD
+          cp -r "$GITHUB_WORKSPACE/custom" /opt/br/custom
+          echo BR2_PACKAGE_MESA3D_GALLIUM_DRIVER_SOFTPIPE=y >> /opt/br/custom/exam_defconfig
+          find /opt/br/buildroot /opt/br/custom -exec touch -h -d 2026-01-01 {} +
+          docker build -q -t br "$GITHUB_WORKSPACE/custom"
+          printf '#!/bin/bash\nexec docker run --rm --init -u "$(id -u):$(id -g)" -e HOME -v "$HOME:$HOME" -v /opt/br:/opt/br -w /opt/br/out br "$@"\n' > /opt/br/in && chmod +x /opt/br/in
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with: {path: "~/ccache", key: "ccache-base-${{ github.run_id }}", restore-keys: ccache-base-}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with: {name: base, run-id: "${{ steps.run.outputs.base }}", github-token: "${{ github.token }}"}
+      - name: Build
+        run: |
+          tar -C /opt/br -xf base.tar.zst && rm base.tar.zst
+          cd /opt/br/out
+          in=/opt/br/in
+          $in make -s -C /opt/br/buildroot BR2_EXTERNAL=/opt/br/custom O=/opt/br/out BR2_DEFCONFIG=/opt/br/custom/exam_defconfig defconfig
+          grep -x BR2_PACKAGE_MESA3D_GALLIUM_DRIVER_SOFTPIPE=y .config
+          touch ../before; sleep 1
+          $in make mesa3d-dirclean dnsmasq-dirclean > ../log 2>&1
+          $in make mesa3d dnsmasq DNSMASQ_COPTS="-DHAVE_DBUS -DHAVE_NFTSET" >> ../log 2>&1 || { grep -anE ' error:|ERROR|undefined' ../log | head -20; tail -60 ../log; exit 1; }
+          grep -a '>>>' ../log
+          cd target && find . -newer ../../before \( -type f -o -type l \) \( -path './usr/lib/*' -o -path ./usr/sbin/dnsmasq \) > ../../list
+          while read -r file; do
+            [[ -L $file ]] || ! file "$file" | grep -q ELF || $in host/bin/x86_64-linux-strip --strip-unneeded "target/$file"
+          done < ../../list
+          xargs -d '\n' ls -l < ../../list
+          strings usr/sbin/dnsmasq | grep -m1 nftset; strings usr/lib/libgallium* | grep -m1 -x softpipe
+          tar -cf "$GITHUB_WORKSPACE/repairs.tar" -T ../../list
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with: {name: repairs, path: repairs.tar, compression-level: 6, retention-days: 14}
