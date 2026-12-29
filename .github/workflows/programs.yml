@@ -99,7 +99,7 @@ jobs:
       fail-fast: false
       matrix:
         # What Buildroot has, and the newest release
-        webkit: [2.52.4, 2.54.6]
+        webkit: [2.54.6]  # 2.52.4 is built in run 52415068864
     steps:
       - *checkout
       - *space
@@ -113,7 +113,9 @@ jobs:
         run: |
           tar -C /opt/br -xf base.tar.zst && rm base.tar.zst
           cd /opt/br/buildroot/package/webkitgtk
+          # Buildroot's patch is for its own, older version only.
           if ! grep -qx "WEBKITGTK_VERSION = $WEBKIT" webkitgtk.mk; then
+            rm ./*.patch
             sed -i "s/^WEBKITGTK_VERSION = .*/WEBKITGTK_VERSION = $WEBKIT/" webkitgtk.mk
             curl -fsSL "https://webkitgtk.org/releases/webkitgtk-$WEBKIT.tar.xz.sums" | tee sums
             echo "sha256  $(grep -i sha256 sums | grep -oE '[0-9a-f]{64}')  webkitgtk-$WEBKIT.tar.xz" >> webkitgtk.hash

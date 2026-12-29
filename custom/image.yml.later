@@ -4,7 +4,7 @@ name: Custom images
 on:
   push:
     branches: [claude/project-thread-15jgc0]
-    paths: [.github/workflows/image.yml, custom/assemble.sh, custom/inventory.sh, custom/overlay/**, custom/programs-run, overlay/**, test/**, size/**, early/**, build.sh]
+    paths: [.github/workflows/image.yml, custom/assemble.sh, custom/inventory.sh, custom/overlay/**, custom/programs-run-*, overlay/**, test/**, size/**, early/**, build.sh]
 permissions:
   contents: read
   actions: read
@@ -35,7 +35,7 @@ jobs:
         with:
           persist-credentials: false
       - id: run
-        run: echo "programs=$(cat custom/programs-run)" >> "$GITHUB_OUTPUT"
+        run: echo "programs=$(cat "custom/programs-run-${{ matrix.webkit }}" 2>/dev/null)" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with: {name: rootfs, run-id: "${{ env.DEBIAN_RUN }}", github-token: "${{ github.token }}"}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
