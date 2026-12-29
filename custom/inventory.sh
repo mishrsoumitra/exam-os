@@ -13,4 +13,5 @@ packed firmware usr/lib/firmware
 packed modules usr/lib/modules
 packed fonts usr/share/fonts
 packed programs --exclude=./usr/lib/firmware --exclude=./usr/lib/modules --exclude=./usr/share/fonts --exclude=./dev --exclude=./proc --exclude=./sys --exclude=./run .
-echo BIGGEST; find . -xdev -type f ! -path './usr/lib/firmware/*' ! -path './usr/lib/modules/*' -printf '%s %p\n' | sort -rn | head -45
+echo BIGGEST; find . -xdev -type f ! -path './usr/lib/firmware/*' ! -path './usr/lib/modules/*' -printf '%s %p\n' | sort -rn | sed -n 1,30p
+echo FOLDERS; du -x --apparent-size -k -d 4 --exclude=firmware --exclude=modules . | sort -rn | sed -n 1,90p
