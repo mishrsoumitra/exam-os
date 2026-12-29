@@ -23,9 +23,7 @@ while read -r path; do
   [[ -z $path || $path == \#* ]] && continue
   # A path is a folder, or one driver without its .xz ending.
   [[ -d $source/kernel/$path ]] || path=$path.xz
-  found=$(cd "$source" && find "kernel/$path" -name '*.ko.xz' 2> /dev/null || true)
-  # Fedora has some of these inside the kernel itself.
-  if [[ -z $found ]] && grep -q "^kernel/${path%.xz}" "$source/modules.builtin"; then continue; fi
+  found=$(cd "$source" && find "kernel/$path" -name '*.ko.xz')
   [[ -n $found ]] || { echo "early/drivers.txt: no driver at $path" >&2; exit 1; }
   while read -r module; do
     grep "^$module:" "$source/modules.dep" | tr -d ':' | tr ' ' '\n'

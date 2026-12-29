@@ -170,7 +170,7 @@ Everything known to be in laptops stays. The choice comes from the drivers' own 
 
 ## Why these parts
 
-- Debian 13, because it started as fast as Ubuntu 26.04 in our tests, its image is smaller, and its boot loader is also signed with Microsoft's newer certificate.
+- Debian 13, because it started as fast as Ubuntu 26.04 in our tests, its image is smaller, and its boot loader is also signed with Microsoft's newer certificate. Fedora and Arch gave larger images: see [docs/OTHER-BASES.md](docs/OTHER-BASES.md).
 - Our own small first stage (`early/init`), because the usual ones look at every device first and are slower.
 - `cage`, a display program that shows exactly one app and ignores console switching unless told otherwise.
 - A small WebKitGTK browser, because it shows one page and nothing else.
