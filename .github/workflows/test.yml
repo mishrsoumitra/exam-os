@@ -113,7 +113,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         run: |
           sudo --preserve-env=BUILD_DIR OUT_DIR="$RUNNER_TEMP/trial" EXAM_CONF="$PWD/test/trial.conf" ./build.sh iso
-          mv "$RUNNER_TEMP/trial/exam-os.iso" "$RUNNER_TEMP/exam-os-trial.iso"
+          sudo mv "$RUNNER_TEMP/trial/exam-os.iso" "$RUNNER_TEMP/exam-os-trial.iso"
           (cd "$RUNNER_TEMP" && sha256sum exam-os-trial.iso) | tee -a "$GITHUB_STEP_SUMMARY"
       - name: The image for real laptops shows its page
         if: github.event_name == 'workflow_dispatch'
