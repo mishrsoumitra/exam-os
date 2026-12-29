@@ -99,7 +99,7 @@ jobs:
       fail-fast: false
       matrix:
         # What Buildroot has, and the newest release
-        webkit: [2.54.6]  # 2.52.4 is built in run 52415068864
+        webkit: [2.52.4, 2.54.6]
     steps:
       - *checkout
       - *space
@@ -122,12 +122,15 @@ jobs:
             echo "sha256  $(grep -i sha256 sums | grep -oE '[0-9a-f]{64}')  webkitgtk-$WEBKIT.tar.xz" >> webkitgtk.hash
           fi
           cd /opt/br/out
+          # The last step compiles all Python files with this one, which the clean-up removed.
+          for dir in build/python3-3.*/; do mkdir -p "$dir/Lib"; cp host/lib/python3.*/compileall.py "$dir/Lib/"; done
           start=$SECONDS
           timeout 325m /opt/br/in make > ../browser.log 2>&1 || { echo FAILED PACKAGES; grep -a -n -m8 -iE ' error:|^FAILED:|CMake Error' -A6 ../browser.log || true; tail -60 ../browser.log; exit 1; }
           echo "BROWSER BUILD $WEBKIT $(( (SECONDS - start) / 60 )) minutes"; ls -l images; df -h /
           cp images/rootfs.tar "$GITHUB_WORKSPACE/" && /opt/br/in make -s show-info > "$GITHUB_WORKSPACE/show-info.json" && cp .config "$GITHUB_WORKSPACE/buildroot.config"
           cp host/x86_64-buildroot-linux-gnu/sysroot/usr/bin/getent "$GITHUB_WORKSPACE/"
-          cd "$GITHUB_WORKSPACE" && tar -cf - rootfs.tar getent show-info.json buildroot.config | zstd -q -T0 -10 -o programs.tar.zst
+          cp -r host/x86_64-buildroot-linux-gnu/sysroot/usr/share/glib-2.0/schemas "$GITHUB_WORKSPACE/"
+          cd "$GITHUB_WORKSPACE" && tar -cf - rootfs.tar getent schemas show-info.json buildroot.config | zstd -q -T0 -10 -o programs.tar.zst
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         if: always()
         with: {path: "~/ccache", key: "ccache-${{ matrix.webkit }}-${{ github.run_id }}"}

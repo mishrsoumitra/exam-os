@@ -46,7 +46,10 @@ echo 'exam:!:20000::::::' >> "$root/etc/shadow"
 echo 'exam:x:1000:' >> "$root/etc/group"
 install -d -o 1000 -g 1000 -m 0700 "$root/home/exam"
 [[ -e $root/usr/sbin/nologin ]] || ln -s ../bin/false "$root/usr/sbin/nologin"
-glib-compile-schemas "$root/usr/share/glib-2.0/schemas"
+# Buildroot leaves only the compiled settings in the system, so compile them again
+# with ours added.
+cp "$root"/usr/share/glib-2.0/schemas/*.override "$programs/schemas/"
+glib-compile-schemas --targetdir="$root/usr/share/glib-2.0/schemas" "$programs/schemas"
 
 ctl() { systemctl --root="$root" "$@"; }
 ctl set-default graphical.target
