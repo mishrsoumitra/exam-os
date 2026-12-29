@@ -57,13 +57,13 @@ ctl enable exam-config.service exam-dns.service exam-kiosk.service nftables.serv
   exam-hardware.path exam-hardware.timer NetworkManager.service systemd-resolved.service systemd-timesyncd.service
 # As in the Debian image: no text logins, no reboot by keys, no upkeep of an
 # installed system, no service manager for the exam account.
-ctl mask getty@.service serial-getty@.service console-getty.service container-getty@.service autovt@.service \
+ctl mask --force getty@.service serial-getty@.service console-getty.service container-getty@.service autovt@.service \
   debug-shell.service ctrl-alt-del.target NetworkManager-wait-online.service getty-static.service \
   user@.service ldconfig.service systemd-journal-catalog-update.service systemd-update-done.service \
   systemd-sysusers.service systemd-binfmt.service NetworkManager-dispatcher.service systemd-pcrphase.service \
   systemd-pcrphase-sysinit.service alsa-restore.service alsa-state.service dnsmasq.service \
   systemd-hwdb-update.service systemd-network-generator.service systemd-pstore.service
-ctl --global mask pipewire.socket pipewire.service pipewire-pulse.socket pipewire-pulse.service \
+ctl --global mask --force pipewire.socket pipewire.service pipewire-pulse.socket pipewire-pulse.service \
   wireplumber.service filter-chain.service
 
 for unit in dbus.service dbus.socket systemd-logind.service user-runtime-dir@.service; do
