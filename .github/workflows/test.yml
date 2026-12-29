@@ -107,6 +107,25 @@ jobs:
       - name: Hardware check and sound with an app
         if: success() || failure()
         run: python3 test/hardware_test.py "$RUNNER_TEMP/hardware/exam-os.iso" results/hardware-app app
+      # Started by hand only: "Run workflow" on the Actions page. The image is kept
+      # only if every test above passed.
+      - name: Pack the image for timing real laptops
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          sudo --preserve-env=BUILD_DIR OUT_DIR="$RUNNER_TEMP/trial" EXAM_CONF="$PWD/test/trial.conf" ./build.sh iso
+          mv "$RUNNER_TEMP/trial/exam-os.iso" "$RUNNER_TEMP/exam-os-trial.iso"
+          (cd "$RUNNER_TEMP" && sha256sum exam-os-trial.iso) | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: The image for real laptops shows its page
+        if: github.event_name == 'workflow_dispatch'
+        run: python3 test/trial_test.py "$RUNNER_TEMP/exam-os-trial.iso" results/trial
+      - name: Keep the image for real laptops
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          path: ${{ runner.temp }}/exam-os-trial.iso
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
       - name: Keep logs and screenshots
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
