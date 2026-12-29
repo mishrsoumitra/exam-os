@@ -116,6 +116,7 @@ jobs:
           # Buildroot's patch is for its own, older version only.
           if ! grep -qx "WEBKITGTK_VERSION = $WEBKIT" webkitgtk.mk; then
             rm ./*.patch
+            sed -i "/-DUSE_SKIA=OFF/d" webkitgtk.mk  # the newer version always draws with Skia
             sed -i "s/^WEBKITGTK_VERSION = .*/WEBKITGTK_VERSION = $WEBKIT/" webkitgtk.mk
             curl -fsSL "https://webkitgtk.org/releases/webkitgtk-$WEBKIT.tar.xz.sums" | tee sums
             echo "sha256  $(grep -i sha256 sums | grep -oE '[0-9a-f]{64}')  webkitgtk-$WEBKIT.tar.xz" >> webkitgtk.hash
